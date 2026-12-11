@@ -8,7 +8,7 @@ Customizable live dashboards of your Linux PC's sensors on an Android phone.
 * `agent/` - **linmon-agent**: the Python engine that reads the sensors. The desktop server uses it, and it
   can also run alone.
 
-Version: **v0.5.0 Beta** (app) - Desktop Server 0.1.1 - Agent 0.2.0 - License: GPLv3.
+Version: **v0.5.1 Beta** (app) - Desktop Server 0.1.1 - Agent 0.2.0 - License: GPLv3.
 Traffic is plain HTTP with a token: use it on a trusted home network only.
 
 ---------------------------------------------------------------------------------------------------
@@ -81,7 +81,7 @@ extra packages**. Anything that would need root is listed as such in the release
 
 ---------------------------------------------------------------------------------------------------
 
-## Status (v0.5.0 Beta)
+## Status (v0.5.1 Beta)
 
 * Servers (manual add / edit / remove / find on network), categorised sensor browser, this phone's battery.
 * Several dashboards with a default; grid with padding; drag-and-drop, resize, undo/redo, lock, duplicate widget.
@@ -94,8 +94,12 @@ extra packages**. Anything that would need root is listed as such in the release
   matter for the chosen widget type and panel style; Clock and Text widgets work without any sensor;
   battery thresholds sit above the reset button.
 
+* **New in 0.5.1:** swipe left / right on the main screen to move through your dashboards (in the order of the
+  Dashboards list; the default one opens at start-up). Swiping from the very left edge still opens the menu.
+  Drag the handle on a dashboard card to reorder them. A soft glow shows when there is no more page in a
+  direction (left, right, up or down).
+
 ## Roadmap
-* 0.5.1: swipe between dashboards, reorder dashboards by drag and drop, "end of page" glow.
 * 0.5.2: export / import / share a dashboard as text.
 * 0.5.3: CPU power (watts), FPS counter.
 * 0.5.4: media player (MPRIS) widget.

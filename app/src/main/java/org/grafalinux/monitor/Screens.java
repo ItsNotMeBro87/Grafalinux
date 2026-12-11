@@ -2,6 +2,7 @@ package org.grafalinux.monitor;
 
 import android.app.AlertDialog;
 import android.text.InputType;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
@@ -753,13 +754,24 @@ final class Screens {
         final Runnable[] refresh = new Runnable[1];
         refresh[0] = () -> {
             body.removeAllViews();
+            final ArrayList<View> cards = new ArrayList<View>();
             for (final Model.Dashboard d : a.store.dashboards) {
                 LinearLayout card = Ui.card(a);
                 boolean isDef = d.id.equals(a.store.defaultId);
-                card.addView(Ui.text(a, d.name + (isDef ? "   (default)" : ""), 16, Ui.TEXT));
+                LinearLayout line = Ui.hbox(a);
+                LinearLayout texts = Ui.vbox(a);
+                texts.addView(Ui.text(a, d.name + (isDef ? "   (default)" : ""), 16, Ui.TEXT));
                 Model.Server srv = a.serverById(d.serverId);
-                card.addView(Ui.text(a, (srv == null ? "no server" : srv.name) + "   \u2022 "
+                texts.addView(Ui.text(a, (srv == null ? "no server" : srv.name) + "   \u2022 "
                         + d.widgets.size() + " widgets" + (d == a.dash ? "   \u2022 open now" : ""), 12, Ui.SUB));
+                line.addView(texts, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+                TextView grip = Ui.text(a, "\u2630", 22, Ui.SUB);
+                grip.setGravity(android.view.Gravity.CENTER);
+                grip.setPadding(Ui.dp(a, 14), Ui.dp(a, 6), Ui.dp(a, 8), Ui.dp(a, 6));
+                grip.setOnTouchListener(dragToReorder(a, body, cards, card, refresh[0]));
+                line.addView(grip);
+                card.addView(line);
+                cards.add(card);
                 card.setOnClickListener(v -> {
                     a.switchDashboard(d);
                     a.openHome();
@@ -772,10 +784,75 @@ final class Screens {
             }
             Ui.add(body, Ui.button(a, "+ New dashboard", v -> newDashboardDialog(a)), 16);
             body.addView(Ui.text(a, "Tap to open. Long-press to set the default, rename, duplicate or "
-                    + "delete. The default dashboard opens when the app starts.", 12, Ui.SUB));
+                    + "delete. Drag the \u2630 handle to change the order: on the main screen, swiping left "
+                    + "opens the next dashboard in this list and swiping right the previous one. "
+                    + "The default dashboard opens when the app starts.", 12, Ui.SUB));
         };
         refresh[0].run();
         return sc;
+    }
+
+    /** Touch handler for the \u2630 handle: drag a dashboard card up or down, the others slide out of the way. */
+    private static View.OnTouchListener dragToReorder(final MainActivity a, final LinearLayout body,
+                                                      final ArrayList<View> cards, final View card,
+                                                      final Runnable done) {
+        final float[] last = {0};
+        final int[] to = {-1};
+        return (v, ev) -> {
+            int from = cards.indexOf(card);
+            if (from < 0) return false;
+            float shift = card.getHeight() + Ui.dp(a, 8);
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    last[0] = ev.getRawY();
+                    to[0] = from;
+                    card.setAlpha(0.85f);
+                    card.setElevation(Ui.dp(a, 8));
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float dy = ev.getRawY() - last[0];
+                    last[0] = ev.getRawY();
+                    float minT = cards.get(0).getTop() - card.getTop();
+                    float maxT = cards.get(cards.size() - 1).getTop() - card.getTop();
+                    card.setTranslationY(Math.max(minT, Math.min(maxT, card.getTranslationY() + dy)));
+                    float center = card.getTop() + card.getTranslationY() + card.getHeight() / 2f;
+                    int t = 0;
+                    for (int k = 0; k < cards.size(); k++) {
+                        View o = cards.get(k);
+                        if (k != from && o.getTop() + o.getHeight() / 2f < center) t++;
+                    }
+                    to[0] = t;
+                    for (int k = 0; k < cards.size(); k++) {
+                        if (k == from) continue;
+                        float target = 0;
+                        if (from < t && k > from && k <= t) target = -shift;
+                        if (from > t && k >= t && k < from) target = shift;
+                        cards.get(k).animate().translationY(target).setDuration(120).start();
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    boolean commit = ev.getActionMasked() == MotionEvent.ACTION_UP && to[0] >= 0 && to[0] != from;
+                    if (commit) {
+                        Model.Dashboard m = a.store.dashboards.remove(from);
+                        a.store.dashboards.add(to[0], m);
+                        a.store.saveDashboards();
+                        done.run();
+                    } else {
+                        for (View c : cards) {
+                            c.animate().translationY(0).setDuration(120).start();
+                        }
+                        card.setAlpha(1f);
+                        card.setElevation(0);
+                    }
+                    return true;
+                }
+                default:
+                    return false;
+            }
+        };
     }
 
     private static void dashboardMenu(final MainActivity a, final Model.Dashboard d, final Runnable done) {
@@ -876,7 +953,7 @@ final class Screens {
         LinearLayout body = Ui.vbox(a);
         sc.root = Ui.scaffold(a, "Credits", v -> a.pop(), body);
         body.addView(Ui.text(a, "Grafalinux System Monitor", 22, Ui.TEXT));
-        Ui.add(body, Ui.text(a, "Version: v0.5.0 Beta", 15, Ui.SUB), 6);
+        Ui.add(body, Ui.text(a, "Version: v0.5.1 Beta", 15, Ui.SUB), 6);
         Ui.add(body, Ui.text(a, "Author: ItsNotMeBro87 and Claude", 15, Ui.TEXT), 18);
         Ui.add(body, Ui.text(a, "License: GPLv3", 15, Ui.TEXT), 18);
         Ui.add(body, Ui.text(a, "This program is free software: you can redistribute it and/or modify it "

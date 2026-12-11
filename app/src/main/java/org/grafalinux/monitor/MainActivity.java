@@ -14,6 +14,8 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
+import android.view.ViewConfiguration;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -65,6 +67,13 @@ public final class MainActivity extends Activity {
     private final HashSet<String> wanted = new HashSet<String>();
     private float downX, downY;
     private boolean edgeTrack = false;
+    private ScrollView homeScroll;         // the dashboard page (slides sideways when you swipe)
+    private EdgeGlowView glow;             // "end of page" glow on all four edges
+    private VelocityTracker vt;
+    private boolean swipeTrack = false;    // a possible dashboard swipe (not from the menu edge)
+    private int swipeMode = 0;             // 0 undecided, 1 sideways swipe, 2 up / down
+    private boolean swipeBusy = false;     // the slide animation is running
+    private float lastX, lastY;
     private boolean online = false;        // data is arriving from the server
     private long lastOk = 0;
 
@@ -195,8 +204,12 @@ public final class MainActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
         sv.setVerticalScrollBarEnabled(false);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);     // our own glow is drawn instead, on every edge
         sv.addView(dv, new ViewGroup.LayoutParams(MATCH, WRAP));
         f.addView(sv, new FrameLayout.LayoutParams(MATCH, MATCH));
+        homeScroll = sv;
+        glow = new EdgeGlowView(this);
+        f.addView(glow, new FrameLayout.LayoutParams(MATCH, MATCH));
 
         menuBtn = Ui.text(this, "\u2261", 22, Color.WHITE);
         menuBtn.setGravity(Gravity.CENTER);
@@ -846,36 +859,133 @@ public final class MainActivity extends Activity {
                 }).start();
     }
 
+    // ------------------------------------------------------------------
+    // touch: swipe from the left edge = menu, swipe elsewhere = next / previous dashboard
+    // ------------------------------------------------------------------
+    private boolean canSwipe() {
+        return stack.size() == 1 && !drawerOpen && !dv.editing && !swipeBusy && homeScroll != null;
+    }
+
+    private void cancelChildren(MotionEvent e) {
+        MotionEvent cancel = MotionEvent.obtain(e);
+        cancel.setAction(MotionEvent.ACTION_CANCEL);
+        super.dispatchTouchEvent(cancel);
+        cancel.recycle();
+    }
+
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
-        switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                edgeTrack = !drawerOpen && e.getX() < dp(24);
-                downX = e.getX();
-                downY = e.getY();
-                if (store.settings.menuMode == 1 && stack.size() == 1) showMenuButton();
-                break;
-            case MotionEvent.ACTION_MOVE:
-                if (edgeTrack) {
-                    float dx = e.getX() - downX;
-                    if (dx > dp(48) && dx > Math.abs(e.getY() - downY)) {
-                        edgeTrack = false;
-                        MotionEvent cancel = MotionEvent.obtain(e);
-                        cancel.setAction(MotionEvent.ACTION_CANCEL);
-                        super.dispatchTouchEvent(cancel);
-                        cancel.recycle();
-                        openDrawer();
-                        return true;
+        int act = e.getActionMasked();
+        if (act == MotionEvent.ACTION_DOWN) {
+            edgeTrack = !drawerOpen && e.getX() < dp(24);
+            downX = e.getX();
+            downY = e.getY();
+            lastX = downX;
+            lastY = downY;
+            swipeTrack = canSwipe() && !edgeTrack;
+            swipeMode = 0;
+            if (vt != null) vt.recycle();
+            vt = VelocityTracker.obtain();
+            if (store.settings.menuMode == 1 && stack.size() == 1) showMenuButton();
+        }
+        if (vt != null) vt.addMovement(e);
+
+        if (act == MotionEvent.ACTION_MOVE && edgeTrack) {
+            float dx = e.getX() - downX;
+            if (dx > dp(48) && dx > Math.abs(e.getY() - downY)) {
+                edgeTrack = false;
+                cancelChildren(e);
+                openDrawer();
+                return true;
+            }
+        }
+
+        if (swipeTrack) {
+            if (act == MotionEvent.ACTION_MOVE) {
+                float dx = e.getX() - downX;
+                float dy = e.getY() - downY;
+                if (swipeMode == 0) {
+                    int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+                    if (Math.abs(dx) > slop * 2 && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                        swipeMode = 1;
+                        cancelChildren(e);
+                    } else if (Math.abs(dy) > slop && Math.abs(dy) > Math.abs(dx)) {
+                        swipeMode = 2;
                     }
                 }
-                break;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
-                edgeTrack = false;
-                break;
-            default:
-                break;
+                if (swipeMode == 1) {
+                    swipeDrag(e, dx);
+                    lastX = e.getX();
+                    lastY = e.getY();
+                    return true;
+                }
+                if (swipeMode == 2) {
+                    float ddy = e.getY() - lastY;
+                    float h = Math.max(1, homeScroll.getHeight());
+                    if (ddy > 0 && !homeScroll.canScrollVertically(-1)) {
+                        glow.pull(EdgeGlowView.TOP, ddy / h * 1.5f);
+                    } else if (ddy < 0 && !homeScroll.canScrollVertically(1)) {
+                        glow.pull(EdgeGlowView.BOTTOM, -ddy / h * 1.5f);
+                    }
+                }
+                lastX = e.getX();
+                lastY = e.getY();
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                boolean sideways = swipeMode == 1;
+                swipeTrack = false;
+                swipeMode = 0;
+                if (glow != null) glow.release();
+                if (sideways) {
+                    finishSwipe(e, act == MotionEvent.ACTION_UP);
+                    return true;
+                }
+            }
         }
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) edgeTrack = false;
         return super.dispatchTouchEvent(e);
+    }
+
+    /** Which dashboard a sideways swipe would open: -1 = none (this is the first / last page). */
+    private int swipeTarget(float dx) {
+        int idx = store.dashboards.indexOf(dash);
+        int t = idx + (dx > 0 ? -1 : 1);      // swipe right = the previous dashboard
+        return (idx >= 0 && t >= 0 && t < store.dashboards.size()) ? t : -1;
+    }
+
+    private void swipeDrag(MotionEvent e, float dx) {
+        float w = Math.max(1, homeScroll.getWidth());
+        if (swipeTarget(dx) >= 0) {
+            homeScroll.setTranslationX(dx);
+            homeScroll.setAlpha(1f - Math.min(1f, Math.abs(dx) / w) * 0.7f);
+        } else {
+            homeScroll.setTranslationX(0);
+            homeScroll.setAlpha(1f);
+            glow.pull(dx > 0 ? EdgeGlowView.LEFT : EdgeGlowView.RIGHT, Math.abs(e.getX() - lastX) / w * 1.5f);
+        }
+    }
+
+    private void finishSwipe(MotionEvent e, boolean up) {
+        float dx = e.getX() - downX;
+        float w = Math.max(1, homeScroll.getWidth());
+        vt.computeCurrentVelocity(1000);
+        float vx = vt.getXVelocity();
+        final int target = swipeTarget(dx);
+        boolean fling = Math.abs(vx) > dp(500) && vx * dx > 0;
+        if (up && target >= 0 && (Math.abs(dx) > w * 0.28f || fling)) {
+            swipeBusy = true;
+            final float out = (dx > 0 ? 1 : -1) * w;
+            homeScroll.animate().translationX(out).alpha(0f).setDuration(120).withEndAction(() -> {
+                Model.Dashboard nd = store.dashboards.get(target);
+                switchDashboard(nd);
+                homeScroll.scrollTo(0, 0);
+                homeScroll.setTranslationX(-out * 0.35f);
+                homeScroll.setAlpha(0f);
+                homeScroll.animate().translationX(0).alpha(1f).setDuration(160)
+                        .withEndAction(() -> swipeBusy = false).start();
+                Ui.toast(this, nd.name);
+            }).start();
+        } else {
+            homeScroll.animate().translationX(0).alpha(1f).setDuration(120).start();
+        }
     }
 }
