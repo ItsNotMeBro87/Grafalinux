@@ -10,8 +10,29 @@ android {
         applicationId 'org.grafalinux.monitor'
         minSdk 21
         targetSdk 34
-        versionCode 7
-        versionName '0.4.0-beta'
+        versionCode 8
+        versionName '0.5.0-beta'
+    }
+
+    // One fixed signing key for every build. Without it, each GitHub build signs the APK with a new random
+    // key and Android refuses to install it over the previous version. Keep this file in the repository and
+    // never replace it, or updates will stop working again. (Hobby project: the passwords are not secret.)
+    signingConfigs {
+        grafalinux {
+            storeFile file('grafalinux.keystore')
+            storePassword 'grafalinux'
+            keyAlias 'grafalinux'
+            keyPassword 'grafalinux'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.grafalinux
+        }
+        release {
+            signingConfig signingConfigs.grafalinux
+        }
     }
 
     compileOptions {

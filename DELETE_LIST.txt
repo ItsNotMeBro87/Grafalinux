@@ -1,0 +1,5 @@
+# Files that the current version no longer needs. One path per line, relative to the repository root.
+# Lines starting with # are ignored. Run the "Remove obsolete files" workflow (Actions tab) after uploading
+# a new version, or delete these files by hand on GitHub. The list is replaced by every release.
+#
+# v0.5.0: nothing to delete.

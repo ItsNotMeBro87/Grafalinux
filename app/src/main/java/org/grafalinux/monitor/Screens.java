@@ -3,6 +3,7 @@ package org.grafalinux.monitor;
 import android.app.AlertDialog;
 import android.text.InputType;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
@@ -486,16 +487,16 @@ final class Screens {
                 card.addView(thresholdRow(a, st, i, true));
                 Ui.add(body, card, 8);
             }
-            Ui.add(body, Ui.button(a, "Reset thresholds to defaults", v -> {
-                st.resetThresholds();
-                changed(a);
-                build[0].run();
-            }), 10);
             LinearLayout bat = Ui.card(a);
             bat.addView(Ui.text(a, "Battery level (phone or laptop): low is bad", 14, Ui.TEXT));
             bat.addView(batteryRow(a, st, false));
             bat.addView(batteryRow(a, st, true));
             Ui.add(body, bat, 8);
+            Ui.add(body, Ui.button(a, "Reset thresholds to defaults", v -> {
+                st.resetThresholds();
+                changed(a);
+                build[0].run();
+            }), 10);
             body.addView(Ui.text(a, "Thresholds only change the colour of values; they are guides "
                     + "and can be turned off above.", 12, Ui.SUB));
 
@@ -875,7 +876,7 @@ final class Screens {
         LinearLayout body = Ui.vbox(a);
         sc.root = Ui.scaffold(a, "Credits", v -> a.pop(), body);
         body.addView(Ui.text(a, "Grafalinux System Monitor", 22, Ui.TEXT));
-        Ui.add(body, Ui.text(a, "Version: v0.4.0 Beta", 15, Ui.SUB), 6);
+        Ui.add(body, Ui.text(a, "Version: v0.5.0 Beta", 15, Ui.SUB), 6);
         Ui.add(body, Ui.text(a, "Author: ItsNotMeBro87 and Claude", 15, Ui.TEXT), 18);
         Ui.add(body, Ui.text(a, "License: GPLv3", 15, Ui.TEXT), 18);
         Ui.add(body, Ui.text(a, "This program is free software: you can redistribute it and/or modify it "
@@ -895,7 +896,8 @@ final class Screens {
         final Screen sc = new Screen() {
             @Override
             void onClose() {
-                if (isNew && w.series.isEmpty()) a.dash.widgets.remove(w);
+                boolean needsSensors = w.type != Model.TEXT && w.type != Model.CLOCK;
+                if (isNew && needsSensors && w.series.isEmpty()) a.dash.widgets.remove(w);
                 a.onDashChanged();
             }
 
@@ -906,77 +908,124 @@ final class Screens {
         };
         sc.root = Ui.scaffold(a, isNew ? "New widget" : "Edit widget", v -> a.pop(), body);
 
+        final Runnable[] refresh = {null};
+        final Runnable ref = () -> {
+            if (refresh[0] != null) refresh[0].run();
+        };
+
         body.addView(Ui.header(a, "Appearance"));
         body.addView(labeled(a, "Style", choice(a, "Widget style", Model.TYPE_NAMES,
-                Model.typeIndex(w.type), which -> w.type = Model.TYPE_IDS[which])));
+                Model.typeIndex(w.type), which -> {
+                    w.type = Model.TYPE_IDS[which];
+                    ref.run();
+                })));
         final EditText title = Ui.edit(a, "Title (optional)", w.title, InputType.TYPE_CLASS_TEXT);
-        Ui.onText(title, s -> w.title = s);
+        Ui.onText(title, s -> {
+            w.title = s;
+            ref.run();
+        });
         Ui.add(body, title, 4);
-        final EditText textField = Ui.edit(a, "Text (for Text widgets)", w.text,
+
+        final LinearLayout gText = group(body);
+        final EditText textField = Ui.edit(a, "Text", w.text,
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         textField.setSingleLine(false);
         textField.setMinLines(2);
         Ui.onText(textField, s -> w.text = s);
-        Ui.add(body, textField, 4);
-        body.addView(labeled(a, "Title position", choice(a, "Title position",
+        Ui.add(gText, textField, 4);
+
+        final LinearLayout gTitlePos = group(body);
+        gTitlePos.addView(labeled(a, "Title position", choice(a, "Title position",
                 new String[]{"Above the graph", "Floating over the graph", "Hidden"}, w.titlePos,
                 which -> w.titlePos = which)));
-        body.addView(labeled(a, "Text alignment", choice(a, "Text alignment", Model.ALIGN_NAMES, w.align,
+        final LinearLayout gTitleCol = group(body);
+        gTitleCol.addView(Ui.colorRow(a, "Title colour", w.titleColor != 0 ? w.titleColor : st.fontColor,
+                st.fontColor, col -> w.titleColor = (col == st.fontColor) ? 0 : col));
+        final LinearLayout gTextCol = group(body);
+        gTextCol.addView(Ui.colorRow(a, "Text colour", w.titleColor != 0 ? w.titleColor : st.fontColor,
+                st.fontColor, col -> w.titleColor = (col == st.fontColor) ? 0 : col));
+
+        final LinearLayout gAlign = group(body);
+        gAlign.addView(labeled(a, "Text alignment", choice(a, "Text alignment", Model.ALIGN_NAMES, w.align,
                 which -> w.align = which)));
-        body.addView(labeled(a, "Sensor names", choice(a, "Sensor names", Model.NAME_MODE_NAMES, w.nameMode,
+        final LinearLayout gNames = group(body);
+        gNames.addView(labeled(a, "Sensor names", choice(a, "Sensor names", Model.NAME_MODE_NAMES, w.nameMode,
                 which -> w.nameMode = which)));
         body.addView(labeled(a, "Text size", choice(a, "Text size", Model.TEXT_SIZE_NAMES, w.textSize,
                 which -> w.textSize = which)));
-        body.addView(check(a, "Stacked (bars touch with text inside; gauges become concentric rings)",
-                w.stacked, (btn, on) -> w.stacked = on));
+
+        final LinearLayout gStacked = group(body);
+        gStacked.addView(check(a, "Stacked (bars touch with text inside; gauges and donuts become concentric rings)",
+                w.stacked, (btn, on) -> {
+                    w.stacked = on;
+                    ref.run();
+                }));
         body.addView(labeled(a, "Corners and line ends", choice(a, "Corners and line ends", Model.CORNER_NAMES,
                 w.corners, which -> w.corners = which)));
-        body.addView(check(a, "Vertical bars (columns instead of rows)", w.vertical, (btn, on) -> w.vertical = on));
-        body.addView(Ui.stepper(a, "Gap between stacked rings (dp)", new Ui.Range() {
+        final LinearLayout gVertical = group(body);
+        gVertical.addView(check(a, "Vertical bars (columns instead of rows)", w.vertical,
+                (btn, on) -> w.vertical = on));
+        final LinearLayout gGap = group(body);
+        gGap.addView(Ui.stepper(a, "Gap between stacked rings (dp)", new Ui.Range() {
             public int min() { return 0; }
             public int max() { return 12; }
             public int get() { return w.ringGap; }
             public void set(int v) { w.ringGap = v; }
         }));
-        body.addView(labeled(a, "Ring thickness", choice(a, "Ring thickness",
+        final LinearLayout gThickGauge = group(body);
+        gThickGauge.addView(labeled(a, "Ring thickness", choice(a, "Ring thickness",
+                new String[]{"Thin", "Normal", "Thick"}, Math.min(w.ringThick, 2),
+                which -> w.ringThick = which)));
+        final LinearLayout gThickDonut = group(body);
+        gThickDonut.addView(labeled(a, "Ring thickness", choice(a, "Ring thickness",
                 new String[]{"Thin", "Normal", "Thick", "Full (pie)"}, w.ringThick,
                 which -> w.ringThick = which)));
 
         body.addView(Ui.header(a, "Panel style"));
         body.addView(labeled(a, "Panel style", choice(a, "Panel style", Model.STYLE_NAMES, w.style,
-                which -> w.style = which)));
-        body.addView(labeled(a, "Bar style (Grafana)", choice(a, "Bar style", Model.BAR_STYLE_NAMES, w.barStyle,
+                which -> {
+                    w.style = which;
+                    ref.run();
+                })));
+        final LinearLayout gBarStyle = group(body);
+        gBarStyle.addView(labeled(a, "Bar style", choice(a, "Bar style", Model.BAR_STYLE_NAMES, w.barStyle,
                 which -> w.barStyle = which)));
-        body.addView(check(a, "Sparkline behind numbers (Grafana)", w.sparkline, (btn, on) -> w.sparkline = on));
-        body.addView(check(a, "Threshold bands around gauges (Grafana)", w.bands, (btn, on) -> w.bands = on));
-        body.addView(check(a, "Legend table with last and max values on graphs (Grafana)", w.legendTable,
+        final LinearLayout gSpark = group(body);
+        gSpark.addView(check(a, "Sparkline behind the number", w.sparkline, (btn, on) -> w.sparkline = on));
+        final LinearLayout gBands = group(body);
+        gBands.addView(check(a, "Threshold bands around the gauge", w.bands, (btn, on) -> w.bands = on));
+        final LinearLayout gLegend = group(body);
+        gLegend.addView(check(a, "Legend table with last and max values", w.legendTable,
                 (btn, on) -> w.legendTable = on));
 
-        body.addView(Ui.header(a, "Clock (for Clock widgets)"));
-        body.addView(labeled(a, "Clock style", choice(a, "Clock style",
+        final LinearLayout gClock = group(body);
+        gClock.addView(Ui.header(a, "Clock"));
+        gClock.addView(labeled(a, "Clock style", choice(a, "Clock style",
                 new String[]{"Digital, 24-hour", "Digital, 12-hour (AM/PM)", "Analog"}, w.clockMode,
                 which -> w.clockMode = which)));
-        body.addView(check(a, "Show seconds", w.clockSeconds, (btn, on) -> w.clockSeconds = on));
-        body.addView(check(a, "Show the date", w.clockDate, (btn, on) -> w.clockDate = on));
+        gClock.addView(check(a, "Show seconds", w.clockSeconds, (btn, on) -> w.clockSeconds = on));
+        gClock.addView(check(a, "Show the date", w.clockDate, (btn, on) -> {
+            w.clockDate = on;
+            ref.run();
+        }));
+        final LinearLayout gDate = group(gClock);
         final EditText fmt = Ui.edit(a, "Date format, e.g. EEE, d MMM yyyy", w.clockFormat,
                 InputType.TYPE_CLASS_TEXT);
         Ui.onText(fmt, s -> w.clockFormat = s);
-        Ui.add(body, fmt, 4);
+        Ui.add(gDate, fmt, 4);
         final String[] presetNames = {"Choose a preset\u2026", "Weekday, day month (EEE, d MMM yyyy)",
                 "Long (EEEE, d MMMM yyyy)", "Day/month/year (dd/MM/yyyy)", "Month/day/year (MM/dd/yyyy)",
                 "Year-month-day (yyyy-MM-dd)", "Short (d MMM)"};
         final String[] presetFormats = {"", "EEE, d MMM yyyy", "EEEE, d MMMM yyyy", "dd/MM/yyyy", "MM/dd/yyyy",
                 "yyyy-MM-dd", "d MMM"};
-        body.addView(labeled(a, "Date presets", choice(a, "Date presets", presetNames, 0, which -> {
+        gDate.addView(labeled(a, "Date presets", choice(a, "Date presets", presetNames, 0, which -> {
             if (which > 0) {
                 w.clockFormat = presetFormats[which];
                 fmt.setText(presetFormats[which]);
             }
         })));
-        body.addView(Ui.text(a, "Format letters: EEEE = weekday, d = day, MMMM = month name, yyyy = year, "
+        gDate.addView(Ui.text(a, "Format letters: EEEE = weekday, d = day, MMMM = month name, yyyy = year, "
                 + "HH = hour. The date follows the phone's language.", 12, Ui.SUB));
-        body.addView(Ui.colorRow(a, "Title colour", w.titleColor != 0 ? w.titleColor : st.fontColor,
-                st.fontColor, col -> w.titleColor = (col == st.fontColor) ? 0 : col));
 
         body.addView(Ui.header(a, "Position and size (grid cells)"));
         body.addView(Ui.stepper(a, "Column", new Ui.Range() {
@@ -1004,9 +1053,10 @@ final class Screens {
             public void set(int v) { w.h = v; }
         }));
 
-        body.addView(Ui.header(a, "Sensors"));
+        final LinearLayout gSensors = group(body);
+        gSensors.addView(Ui.header(a, "Sensors"));
         final LinearLayout list = Ui.vbox(a);
-        body.addView(list);
+        gSensors.addView(list);
         final Runnable[] rebuild = new Runnable[1];
         rebuild[0] = () -> {
             list.removeAllViews();
@@ -1055,14 +1105,14 @@ final class Screens {
             }
         };
         rebuild[0].run();
-        Ui.add(body, Ui.button(a, "+ Add sensor", v -> a.push(picker(a, sensor -> {
+        Ui.add(gSensors, Ui.button(a, "+ Add sensor", v -> a.push(picker(a, sensor -> {
             Model.Series ns = new Model.Series();
             ns.sensorId = sensor.id;
             ns.color = Ui.PALETTE[w.series.size() % Ui.PALETTE.length];
             w.series.add(ns);
             rebuild[0].run();
         }))), 10);
-        body.addView(Ui.text(a, "Tap a sensor to change its label, colour or range. "
+        gSensors.addView(Ui.text(a, "Tap a sensor to change its label, colour or range. "
                 + "Gauges, bars and graphs can show several sensors at once.", 12, Ui.SUB));
 
         Ui.add(body, Ui.button(a, "Duplicate widget", v -> a.duplicateWidget(w)), 22);
@@ -1074,7 +1124,47 @@ final class Screens {
                 .setNegativeButton("Cancel", null).show());
         del.setTextColor(Ui.DANGER);
         Ui.add(body, del, 10);
+
+        // show only the options that matter for the chosen widget type and panel style
+        refresh[0] = () -> {
+            int t = w.type;
+            boolean sensorType = t != Model.TEXT && t != Model.CLOCK;
+            boolean hasTitle = w.title.length() > 0;
+            boolean graf = w.style == 2 || (w.style == 0 && st.panelStyle == 1);
+            boolean ring = t == Model.GAUGE || t == Model.DONUT;
+            show(gText, t == Model.TEXT);
+            show(gTitlePos, hasTitle);
+            show(gTitleCol, hasTitle && sensorType);
+            show(gTextCol, !sensorType);
+            show(gAlign, t == Model.NUMBER || t == Model.TEXT || t == Model.CLOCK
+                    || (t == Model.BAR && w.stacked) || (hasTitle && !graf));
+            show(gNames, sensorType);
+            show(gStacked, t == Model.BAR || ring);
+            show(gVertical, t == Model.BAR);
+            show(gGap, ring && w.stacked);
+            show(gThickGauge, t == Model.GAUGE);
+            show(gThickDonut, t == Model.DONUT);
+            show(gBarStyle, graf && t == Model.BAR);
+            show(gSpark, graf && t == Model.NUMBER);
+            show(gBands, graf && t == Model.GAUGE);
+            show(gLegend, graf && (t == Model.LINE || t == Model.AREA));
+            show(gClock, t == Model.CLOCK);
+            show(gDate, w.clockDate);
+            show(gSensors, sensorType);
+        };
+        refresh[0].run();
         return sc;
+    }
+
+    /** A container for one option (or a few related ones) that can be shown or hidden as a unit. */
+    private static LinearLayout group(ViewGroup parent) {
+        LinearLayout g = Ui.vbox(parent.getContext());
+        parent.addView(g, new LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+        return g;
+    }
+
+    private static void show(View v, boolean on) {
+        v.setVisibility(on ? View.VISIBLE : View.GONE);
     }
 
     private static String seriesName(MainActivity a, Model.Series s) {

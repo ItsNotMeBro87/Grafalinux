@@ -1,4 +1,4 @@
-# Grafalinux Desktop Server (v0.1.0)
+# Grafalinux Desktop Server (v0.1.1)
 
 Start/stop the stats server, set the port and update interval, manage trusted devices (one token each)
 and start it automatically. Python 3.8+, no extra packages needed.
@@ -20,5 +20,9 @@ runs `loginctl enable-linger` so it starts at boot before you log in. Without sy
 autostart entry. Both can be switched off again on the same page, or with `uninstall.sh`.
 
 ## Tray icon (optional)
+The tray icon is a separate small process (`grafalinux-desktop --tray`) that attaches to the server running
+in the background, so it also works when the server was started at boot. Tick "Show the tray icon when I log
+in" on the settings page, or run `grafalinux-desktop --tray` by hand. KDE Plasma needs the AppIndicator
+backend: install `python-gobject` and `libayatana-appindicator` (package names differ per distro).
     pip install --user pystray pillow
 GNOME needs the "AppIndicator" extension to show tray icons. Without a tray, the page opens in the browser.

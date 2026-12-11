@@ -9,6 +9,7 @@ your browser. The monitoring itself is done by linmon-agent.py, which has to sit
 """
 import argparse
 import hmac
+import http.client
 import importlib.util
 import json
 import os
@@ -25,13 +26,15 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "grafalinux")
 CONF_FILE = os.path.join(CONF_DIR, "config.json")
 KEY_FILE = os.path.join(CONF_DIR, "admin.key")
 UNIT_NAME = "grafalinux.service"
 UNIT_FILE = os.path.join(os.path.expanduser("~/.config/systemd/user"), UNIT_NAME)
+TRAY_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                         "autostart", "grafalinux-tray.desktop")
 XDG_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                         "autostart", "grafalinux.desktop")
 INTERVALS = [0.5, 1.0, 2.0, 5.0]
@@ -210,7 +213,25 @@ def autostart_state():
     else:
         enabled = os.path.exists(XDG_FILE)
     return {"method": "systemd" if sd else "xdg", "enabled": enabled, "boot": sd and linger_on(),
-            "boot_possible": sd}
+            "boot_possible": sd, "tray": os.path.exists(TRAY_FILE), "tray_possible": tray_available()}
+
+
+def tray_available():
+    return (importlib.util.find_spec("pystray") is not None) and (importlib.util.find_spec("PIL") is not None)
+
+
+def set_tray_autostart(enable):
+    if enable:
+        os.makedirs(os.path.dirname(TRAY_FILE), exist_ok=True)
+        with open(TRAY_FILE, "w") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=Grafalinux tray icon\n"
+                    "Exec=%s %s --tray\nX-GNOME-Autostart-enabled=true\n"
+                    % (shlex.quote(sys.executable), shlex.quote(os.path.abspath(__file__))))
+    else:
+        try:
+            os.remove(TRAY_FILE)
+        except OSError:
+            pass
 
 
 def set_autostart(enable, boot):
@@ -354,6 +375,10 @@ class Manager:
             return {}
         if path == "/api/autostart":
             err = set_autostart(bool(body.get("enable")), bool(body.get("boot")))
+            try:
+                set_tray_autostart(bool(body.get("tray")))
+            except OSError as e:
+                err = (err + "; " if err else "") + str(e)
             return {"error": err} if err else {}
         if path == "/api/quit":
             self.quit_ev.set()
@@ -466,6 +491,7 @@ table{width:100%;border-collapse:collapse}td{padding:6px 4px;border-top:1px soli
 <div class="card"><h2>Startup</h2>
  <div class="row"><label><input type="checkbox" id="auto"> Start automatically when I log in</label></div>
  <div class="row"><label><input type="checkbox" id="boot"> Also start at boot, before I log in (needs systemd)</label></div>
+ <div class="row"><label><input type="checkbox" id="tray"> Show the tray icon when I log in (needs <span class="mono">pystray</span> and <span class="mono">pillow</span>)</label></div>
  <div class="row"><button id="applyAuto">Apply</button><span class="dim" id="autoInfo"></span><span class="err" id="autoErr"></span></div></div>
 <div class="card"><div class="row"><button class="bad" id="quit">Quit Grafalinux Desktop Server</button>
 <span class="dim">The firewall must allow the port above (TCP) and UDP 8788 for discovery.</span></div></div>
@@ -496,13 +522,13 @@ function render(s,full){
   s.intervals.forEach(function(v){var o=el('option',v+' s');o.value=v;iv.appendChild(o)});
   if(s.intervals.indexOf(s.interval)<0){var o=el('option',s.interval+' s');o.value=s.interval;iv.appendChild(o)}
   iv.value=s.interval;
-  $('auto').checked=s.autostart.enabled;$('boot').checked=s.autostart.boot;$('boot').disabled=!s.autostart.boot_possible;
+  $('auto').checked=s.autostart.enabled;$('boot').checked=s.autostart.boot;$('boot').disabled=!s.autostart.boot_possible;$('tray').checked=s.autostart.tray;$('tray').disabled=!s.autostart.tray_possible;
   $('autoInfo').textContent=s.autostart.method==='systemd'?'Uses a systemd user service.':'Uses an autostart entry.'}}
 function load(full){return fetch('/api/state').then(function(r){return r.json()}).then(function(s){render(s,full!==false&&!S||full===true)})}
 $('toggle').onclick=function(){post('/api/server',{action:S.running?'stop':'start'}).then(function(){load()})};
 $('save').onclick=function(){post('/api/config',{port:$('port').value,interval:$('interval').value,discovery:$('disc').checked}).then(function(r){$('cfgErr').textContent=r.error||'';load(true)})};
 $('add').onclick=function(){post('/api/device',{action:'add',name:$('newName').value}).then(function(r){$('devErr').textContent=r.error||'';if(!r.error)$('newName').value='';load()})};
-$('applyAuto').onclick=function(){post('/api/autostart',{enable:$('auto').checked,boot:$('boot').checked}).then(function(r){$('autoErr').textContent=r.error||'';load(true)})};
+$('applyAuto').onclick=function(){post('/api/autostart',{enable:$('auto').checked,boot:$('boot').checked,tray:$('tray').checked}).then(function(r){$('autoErr').textContent=r.error||'';load(true)})};
 $('quit').onclick=function(){if(confirm('Quit? The phone will stop receiving data.'))post('/api/quit').then(function(){document.body.textContent='Stopped. You can close this tab.'})};
 load(true);setInterval(function(){load(false)},3000);
 </script></body></html>"""
@@ -511,8 +537,8 @@ load(true);setInterval(function(){load(false)},3000);
 # --------------------------------------------------------------------------
 # tray icon (optional)
 # --------------------------------------------------------------------------
-def run_tray(mgr):
-    """Shows a tray icon if pystray + Pillow work here. Returns False when not possible."""
+def show_tray(is_running, toggle, open_page, quit_cb, stop_ev, refresh=None, quit_label="Quit"):
+    """Shows a tray icon (pystray + Pillow). Blocks until stop_ev is set. Returns an error text or ""."""
     try:
         import pystray
         from PIL import Image, ImageDraw
@@ -520,32 +546,99 @@ def run_tray(mgr):
         d = ImageDraw.Draw(img)
         for i, h in enumerate((22, 40, 30, 50)):
             d.rectangle([8 + i * 13, 58 - h, 17 + i * 13, 58], fill=(115, 191, 105, 255))
-
-        def toggle(icon, item):
-            try:
-                if mgr.server.running:
-                    mgr.cfg.data["enabled"] = False
-                    mgr.cfg.save()
-                    mgr.server.stop()
-                else:
-                    mgr.cfg.data["enabled"] = True
-                    mgr.cfg.save()
-                    mgr.server.start()
-            except OSError:
-                pass
-
         menu = pystray.Menu(
-            pystray.MenuItem("Open settings", lambda i, m: webbrowser.open(mgr.url()), default=True),
-            pystray.MenuItem(lambda item: "Stop server" if mgr.server.running else "Start server", toggle),
-            pystray.MenuItem("Quit", lambda i, m: mgr.quit_ev.set()))
+            pystray.MenuItem("Open settings", lambda i, m: open_page(), default=True),
+            pystray.MenuItem(lambda item: "Stop server" if is_running() else "Start server",
+                             lambda i, m: toggle()),
+            pystray.MenuItem(quit_label, lambda i, m: quit_cb()))
         icon = pystray.Icon("grafalinux", img, "Grafalinux Desktop Server", menu)
-        mgr.tray = icon
-        threading.Thread(target=lambda: (mgr.quit_ev.wait(), icon.stop()), daemon=True).start()
+
+        def watch():
+            last = None
+            while not stop_ev.wait(2):
+                if refresh:
+                    refresh()
+                cur = is_running()
+                if cur != last:
+                    last = cur
+                    try:
+                        icon.update_menu()
+                    except Exception:
+                        pass
+            icon.stop()
+
+        threading.Thread(target=watch, daemon=True).start()
         icon.run()
-        return True
+        return ""
     except Exception as e:
-        print("No tray icon (%s). The settings page still works." % (e,), flush=True)
-        return False
+        return "%s: %s" % (type(e).__name__, e)
+
+
+def run_tray(mgr):
+    """Tray icon inside the main process (when started by hand). Returns False when not possible."""
+    def toggle():
+        try:
+            if mgr.server.running:
+                mgr.cfg.data["enabled"] = False
+                mgr.cfg.save()
+                mgr.server.stop()
+            else:
+                mgr.cfg.data["enabled"] = True
+                mgr.cfg.save()
+                mgr.server.start()
+        except OSError:
+            pass
+
+    err = show_tray(lambda: mgr.server.running, toggle, lambda: webbrowser.open(mgr.url()),
+                    mgr.quit_ev.set, mgr.quit_ev)
+    if err:
+        print("No tray icon (%s). The settings page still works." % err, flush=True)
+    return not err
+
+
+def run_tray_client(cfg):
+    """Tray-only mode (--tray): attaches to the server that is already running in the background."""
+    port = cfg.data["admin_port"]
+    key = admin_key()
+    state = {"running": False}
+    stop_ev = threading.Event()
+
+    def call(method, path, body=None):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        try:
+            c.request(method, path, json.dumps(body) if body is not None else None,
+                      {"Cookie": "gk=" + key, "Content-Type": "application/json"})
+            r = c.getresponse()
+            return json.loads(r.read() or b"{}")
+        finally:
+            c.close()
+
+    def refresh():
+        try:
+            state["running"] = bool(call("GET", "/api/state").get("running"))
+        except Exception:
+            state["running"] = False
+
+    def toggle():
+        try:
+            call("POST", "/api/server", {"action": "stop" if state["running"] else "start"})
+        except Exception:      # background server not running: start one
+            subprocess.Popen([sys.executable, os.path.abspath(__file__), "--background"],
+                             start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        refresh()
+
+    def open_page():
+        webbrowser.open("http://127.0.0.1:%d/?key=%s" % (port, key))
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *a: stop_ev.set())
+    refresh()
+    err = show_tray(lambda: state["running"], toggle, open_page, stop_ev.set, stop_ev,
+                    refresh=refresh, quit_label="Remove tray icon (server keeps running)")
+    if err:
+        print("Tray icon not available: %s\nInstall the optional packages with: pip install --user pystray pillow"
+              % err, flush=True)
+    return not err
 
 
 # --------------------------------------------------------------------------
@@ -554,12 +647,16 @@ def main():
     ap.add_argument("--background", action="store_true", help="no tray icon, do not open the browser")
     ap.add_argument("--open", action="store_true", help="open the settings page of the running instance")
     ap.add_argument("--no-tray", action="store_true")
+    ap.add_argument("--tray", action="store_true",
+                    help="only show the tray icon for the server that is already running in the background")
     ap.add_argument("--admin-port", type=int, help="port of the settings page (default 8790)")
     args = ap.parse_args()
 
     cfg = Config()
     if args.admin_port:
         cfg.data["admin_port"] = args.admin_port
+    if args.tray:
+        sys.exit(0 if run_tray_client(cfg) else 1)
     mgr_key = admin_key()
     admin_port = cfg.data["admin_port"]
     url = "http://127.0.0.1:%d/?key=%s" % (admin_port, mgr_key)
