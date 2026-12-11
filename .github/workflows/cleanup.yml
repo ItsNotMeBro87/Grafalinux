@@ -1,0 +1,25 @@
+name: Remove obsolete files
+
+# Run this by hand (Actions tab > Remove obsolete files > Run workflow) after uploading a new version.
+# It deletes every file listed in DELETE_LIST.txt and commits the result.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Delete listed files
+        run: sh tools/cleanup.sh
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && echo "Nothing to remove." && exit 0
+          git commit -m "Remove obsolete files [skip ci]"
+          git push
