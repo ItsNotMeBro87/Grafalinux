@@ -26,7 +26,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "grafalinux")
 CONF_FILE = os.path.join(CONF_DIR, "config.json")
@@ -38,6 +38,61 @@ TRAY_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser
 XDG_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                         "autostart", "grafalinux.desktop")
 INTERVALS = [0.5, 1.0, 2.0, 5.0]
+MANGO_CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                          "MangoHud", "MangoHud.conf")
+MANGO_BEGIN = "# >>> grafalinux (managed block: remove it from the Grafalinux settings page) >>>"
+MANGO_END = "# <<< grafalinux <<<"
+ENABLE_CPU_POWER = os.path.join(HERE, "enable-cpu-power.sh")
+
+
+def fps_dir():
+    """Private folder (no spaces) that MangoHud logs into and the agent reads from."""
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if base and os.path.isdir(base):
+        return os.path.join(base, "grafalinux-mangohud")
+    return "/tmp/grafalinux-mangohud-%d" % os.getuid()
+
+
+def mango_conf_state():
+    """(block written?, other output_folder lines that could clash)"""
+    try:
+        with open(MANGO_CONF) as f:
+            text = f.read()
+    except OSError:
+        return False, False
+    inside, other = False, False
+    for line in text.splitlines():
+        if line.strip() == MANGO_BEGIN:
+            inside = True
+        elif line.strip() == MANGO_END:
+            inside = False
+        elif not inside and line.strip().startswith(("output_folder", "autostart_log")):
+            other = True
+    return MANGO_BEGIN in text, other
+
+
+def mango_conf_write(remove=False):
+    try:
+        with open(MANGO_CONF) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    out, inside = [], False
+    for line in lines:                      # drop an old managed block
+        if line.strip() == MANGO_BEGIN:
+            inside = True
+        elif line.strip() == MANGO_END:
+            inside = False
+        elif not inside:
+            out.append(line)
+    while out and not out[-1].strip():
+        out.pop()
+    if not remove:
+        out += ["", MANGO_BEGIN, "output_folder=" + fps_dir(), "autostart_log=1", "log_interval=500",
+                "log_duration=0", MANGO_END]
+    os.makedirs(os.path.dirname(MANGO_CONF), exist_ok=True)
+    with open(MANGO_CONF, "w") as f:
+        f.write("\n".join(out).lstrip("\n") + "\n")
 
 
 # --------------------------------------------------------------------------
@@ -58,7 +113,7 @@ def load_agent():
 # --------------------------------------------------------------------------
 class Config:
     DEFAULTS = {"enabled": True, "port": 8787, "interval": 1.0, "discovery": True,
-                "admin_port": 8790, "devices": []}
+                "admin_port": 8790, "fps": False, "devices": []}
 
     def __init__(self):
         self.lock = threading.RLock()
@@ -124,7 +179,11 @@ class Server:
                 return
             self.error = ""
             c = self.cfg.data
-            sampler = self.agent.Sampler(max(0.2, float(c["interval"])))
+            folder = None
+            if c.get("fps"):
+                folder = fps_dir()
+                os.makedirs(folder, mode=0o700, exist_ok=True)
+            sampler = self.agent.Sampler(max(0.2, float(c["interval"])), folder)
             sampler.info = sampler.build_info()
             try:
                 httpd = self.agent.ThreadingHTTPServer(("0.0.0.0", int(c["port"])),
@@ -317,7 +376,25 @@ class Manager:
         return {"version": VERSION, "running": self.server.running, "error": self.server.error,
                 "port": c["port"], "interval": c["interval"], "discovery": c["discovery"],
                 "intervals": INTERVALS, "ips": local_ips(), "hostname": socket.gethostname(),
-                "devices": devs, "autostart": autostart_state(), "discovery_port": self.agent.DISCOVERY_PORT}
+                "devices": devs, "autostart": autostart_state(), "discovery_port": self.agent.DISCOVERY_PORT,
+                "cpu_power": {"status": self.agent.rapl_status(),
+                              "command": "sh " + shlex.quote(ENABLE_CPU_POWER)},
+                "fps": self.fps_state()}
+
+    def fps_state(self):
+        c = self.cfg.data
+        written, other = mango_conf_state()
+        live = {}
+        sp = self.server.sampler
+        if self.server.running and c.get("fps") and sp is not None and sp.fps is not None:
+            try:
+                live = sp.fps.sample(time.time()) or {}
+            except Exception:
+                live = {}
+        return {"enabled": bool(c.get("fps")), "dir": fps_dir(), "mangohud": bool(shutil.which("mangohud")),
+                "conf": written, "conf_clash": other, "conf_path": MANGO_CONF,
+                "active": bool(live.get("active")), "game": live.get("game", ""),
+                "fps": live.get("fps", 0)}
 
     def act(self, path, body):
         c = self.cfg.data
@@ -380,6 +457,21 @@ class Manager:
             except OSError as e:
                 err = (err + "; " if err else "") + str(e)
             return {"error": err} if err else {}
+        if path == "/api/fps":
+            a = body.get("action")
+            try:
+                if a in ("enable", "disable"):
+                    c["fps"] = a == "enable"
+                    self.cfg.save()
+                    if self.server.running:
+                        self.server.restart()
+                elif a == "conf_write":
+                    mango_conf_write(False)
+                elif a == "conf_remove":
+                    mango_conf_write(True)
+            except OSError as e:
+                return {"error": str(e)}
+            return {}
         if path == "/api/quit":
             self.quit_ev.set()
             return {}
@@ -488,6 +580,16 @@ table{width:100%;border-collapse:collapse}td{padding:6px 4px;border-top:1px soli
  <div class="dim">Each device has its own token. Type it into the phone app. Removing a device cuts it off immediately.</div>
  <table id="devs"></table>
  <div class="row"><input id="newName" placeholder="Device name, e.g. My phone" maxlength="40"><button class="pri" id="add">Add device</button><span class="err" id="devErr"></span></div></div>
+<div class="card"><h2>CPU power (watts)</h2>
+ <div id="rapl" class="dim"></div>
+ <div class="row" id="raplCmdRow" style="display:none"><span class="mono" id="raplCmd"></span><button id="raplCopy">Copy</button></div></div>
+<div class="card"><h2>FPS counter (MangoHud)</h2>
+ <div class="row"><label><input type="checkbox" id="fpsOn"> Send the FPS of the running game to the phone</label></div>
+ <div class="dim" id="fpsInfo"></div>
+ <div class="row"><button id="fpsConf">Write the MangoHud logging settings</button><button id="fpsConfOff">Remove them</button><span class="err" id="fpsErr"></span></div>
+ <div class="dim">Needs MangoHud (install it with your package manager, or as a Flatpak) and a game started with MangoHud:
+ in Steam use the launch option <span class="mono">mangohud %command%</span>; in Lutris turn on the MangoHud option for the game
+ (or add the variable <span class="mono">MANGOHUD=1</span>). The FPS sensors then appear in the phone's sensor list under "Game".</div></div>
 <div class="card"><h2>Startup</h2>
  <div class="row"><label><input type="checkbox" id="auto"> Start automatically when I log in</label></div>
  <div class="row"><label><input type="checkbox" id="boot"> Also start at boot, before I log in (needs systemd)</label></div>
@@ -502,7 +604,7 @@ function post(p,b){return fetch(p,{method:'POST',headers:{'Content-Type':'applic
 function ago(s){if(s===null)return'never connected';if(s<10)return'just now';if(s<90)return s+' s ago';if(s<5400)return Math.round(s/60)+' min ago';if(s<172800)return Math.round(s/3600)+' h ago';return Math.round(s/86400)+' days ago'}
 function el(t,txt,cls){var e=document.createElement(t);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e}
 function render(s,full){
- S=s;$('ver').textContent='v'+s.version;
+ S=s;renderExtras(s);$('ver').textContent='v'+s.version;
  var p=$('pill');p.textContent=s.running?'Running':'Stopped';p.className='pill '+(s.running?'on':'off');
  $('toggle').textContent=s.running?'Stop server':'Start server';$('srvErr').textContent=s.error;
  $('conn').textContent=s.running?('Connect the phone to: '+s.ips.map(function(i){return i+':'+s.port}).join('  or  ')+'   ('+s.hostname+')'):'';
@@ -525,6 +627,22 @@ function render(s,full){
   $('auto').checked=s.autostart.enabled;$('boot').checked=s.autostart.boot;$('boot').disabled=!s.autostart.boot_possible;$('tray').checked=s.autostart.tray;$('tray').disabled=!s.autostart.tray_possible;
   $('autoInfo').textContent=s.autostart.method==='systemd'?'Uses a systemd user service.':'Uses an autostart entry.'}}
 function load(full){return fetch('/api/state').then(function(r){return r.json()}).then(function(s){render(s,full!==false&&!S||full===true)})}
+function renderExtras(s){
+ var r=s.cpu_power,t=$('rapl'),row=$('raplCmdRow');
+ if(r.status==='ok'){t.textContent='Available: "CPU power (package)" is in the phone\'s sensor list.';row.style.display='none'}
+ else if(r.status==='locked'){t.textContent='This CPU has a power counter, but Linux only lets root read it. A one-time, optional permission (it asks for your password) makes it readable. Run this in a terminal, then restart the server:';row.style.display='';$('raplCmd').textContent=r.command}
+ else{t.textContent='This PC does not offer a CPU power counter.';row.style.display='none'}
+ var f=s.fps;$('fpsOn').checked=f.enabled;
+ var i=[];
+ i.push(f.mangohud?'MangoHud found.':'MangoHud was not found in PATH (a Flatpak install is not detected).');
+ i.push(f.conf?'Logging settings are written to '+f.conf_path+'.':'Logging settings are not written yet.');
+ if(f.conf_clash)i.push('Warning: your MangoHud.conf already has its own output_folder or autostart_log lines outside the Grafalinux block, they may clash.');
+ if(f.enabled)i.push(f.active?('Now: '+f.game+' at '+Math.round(f.fps)+' FPS.'):'No game is logging right now.');
+ $('fpsInfo').textContent=i.join(' ')}
+$('fpsOn').onchange=function(){post('/api/fps',{action:this.checked?'enable':'disable'}).then(function(){load()})};
+$('fpsConf').onclick=function(){post('/api/fps',{action:'conf_write'}).then(function(r){$('fpsErr').textContent=r.error||'';load()})};
+$('fpsConfOff').onclick=function(){post('/api/fps',{action:'conf_remove'}).then(function(r){$('fpsErr').textContent=r.error||'';load()})};
+$('raplCopy').onclick=function(){navigator.clipboard.writeText($('raplCmd').textContent);$('raplCopy').textContent='Copied';setTimeout(function(){$('raplCopy').textContent='Copy'},1200)};
 $('toggle').onclick=function(){post('/api/server',{action:S.running?'stop':'start'}).then(function(){load()})};
 $('save').onclick=function(){post('/api/config',{port:$('port').value,interval:$('interval').value,discovery:$('disc').checked}).then(function(r){$('cfgErr').textContent=r.error||'';load(true)})};
 $('add').onclick=function(){post('/api/device',{action:'add',name:$('newName').value}).then(function(r){$('devErr').textContent=r.error||'';if(!r.error)$('newName').value='';load()})};

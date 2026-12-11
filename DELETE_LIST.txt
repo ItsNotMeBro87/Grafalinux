@@ -2,4 +2,4 @@
 # Lines starting with # are ignored. Run the "Remove obsolete files" workflow (Actions tab) after uploading
 # a new version, or delete these files by hand on GitHub. The list is replaced by every release.
 #
-# v0.5.2: nothing to delete.
+# v0.5.3: nothing to delete.

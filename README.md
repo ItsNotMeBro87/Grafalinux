@@ -8,7 +8,7 @@ Customizable live dashboards of your Linux PC's sensors on an Android phone.
 * `agent/` - **linmon-agent**: the Python engine that reads the sensors. The desktop server uses it, and it
   can also run alone.
 
-Version: **v0.5.2 Beta** (app) - Desktop Server 0.1.1 - Agent 0.2.0 - License: GPLv3.
+Version: **v0.5.3 Beta** (app) - Desktop Server 0.2.0 - Agent 0.3.0 - License: GPLv3.
 Traffic is plain HTTP with a token: use it on a trusted home network only.
 
 ---------------------------------------------------------------------------------------------------
@@ -74,6 +74,8 @@ Many distros have no firewall enabled. Check with `sudo ufw status` (Ubuntu / De
 | Python 3.8+ | everything on the PC | already on almost every distro (`sudo apt install python3`, `sudo dnf install python3`, `sudo pacman -S python`) |
 | `nvidia-smi` | NVIDIA GPU data | comes with the NVIDIA driver, nothing extra |
 | (AMD / Intel GPU) | GPU data | read from the kernel (`/sys`), nothing extra |
+| `mangohud` | game FPS counter (optional) | package manager (`sudo apt install mangohud`, `sudo dnf install mangohud`, `sudo pacman -S mangohud`) or, without sudo, the Flatpak: `flatpak install --user flathub org.freedesktop.Platform.VulkanLayer.MangoHud` |
+| one `sudo` step (optional) | CPU power (watts) on most Intel and AMD CPUs | `sh ~/.local/share/grafalinux/enable-cpu-power.sh` (see below) |
 | `pystray` + `pillow` | optional tray icon | `pip install --user pystray pillow` (KDE/GNOME also need AppIndicator support); not needed, the settings page works without it |
 
 Reading the normal sensors (CPU, RAM, disks, network, temperatures, fans, voltages) needs **no root and no
@@ -81,7 +83,7 @@ extra packages**. Anything that would need root is listed as such in the release
 
 ---------------------------------------------------------------------------------------------------
 
-## Status (v0.5.2 Beta)
+## Status (v0.5.3 Beta)
 
 * Servers (manual add / edit / remove / find on network), categorised sensor browser, this phone's battery.
 * Several dashboards with a default; grid with padding; drag-and-drop, resize, undo/redo, lock, duplicate widget.
@@ -99,6 +101,8 @@ extra packages**. Anything that would need root is listed as such in the release
   Drag the handle on a dashboard card to reorder them. A soft glow shows when there is no more page in a
   direction (left, right, up or down).
 
+* **New in 0.5.3:** sensor **CPU power (package)** (needs a one-time permission, see below), **Game FPS** and **Game frame
+  time** through MangoHud, new settings-page cards for both, and a fix for dragging a dashboard to the very bottom of the list.
 * **New in 0.5.2:**
   * Share / export: long-press a dashboard in the Dashboards list > **Share / export** (or "Share / export all
     dashboards" at the bottom). You get one line of text (starts with `GRAFALINUX1:`) that you can share to any
@@ -110,7 +114,36 @@ extra packages**. Anything that would need root is listed as such in the release
     next dashboard beside the current one while you swipe.
   * Settings: "Keep the screen on" and "Orientation" now sit under "Fullscreen"; the experimental wake options are last.
 
+## CPU power (watts)
+The sensor **CPU power (package)** appears in the phone's sensor list when the PC lets normal programs read the CPU's
+energy counter. Since Linux 5.10 that counter is root-only, so on most PCs you need to allow it **once**:
+
+    sh ~/.local/share/grafalinux/enable-cpu-power.sh      # asks for your password (sudo) and for a "y"
+    # then Stop / Start the server on the settings page
+
+What it does: it adds one small file, `/etc/udev/rules.d/90-grafalinux-rapl.rules`, that makes the counter readable.
+Undo with `sh ~/.local/share/grafalinux/disable-cpu-power.sh`.
+The trade-off: very precise power readings can in theory be abused to guess secrets (a research attack called PLATYPUS).
+On a personal PC this is generally considered acceptable, but it is why Linux hides the counter, so it stays your choice.
+The settings page shows whether your PC needs this step. If it says "not offered", your CPU has no such counter.
+
+## FPS counter (MangoHud)
+Linux has no built-in FPS counter for other programs, so Grafalinux reads the log that **MangoHud** writes.
+1. Install MangoHud (see the table above).
+2. Open the desktop settings page > **FPS counter** > tick "Send the FPS of the running game to the phone" and press
+   **Write the MangoHud logging settings**. This adds a small, clearly marked block to `~/.config/MangoHud/MangoHud.conf`
+   (`output_folder`, `autostart_log=1`, `log_interval=500`); **Remove them** takes it out again. No sudo needed.
+3. Start your game with MangoHud:
+   * **Steam:** game > Properties > Launch options: `mangohud %command%`
+   * **Lutris:** game > Configure > Runner options (or System options) > turn on **Enable MangoHud**; or add the
+     environment variable `MANGOHUD=1` in System options.
+4. On the phone, add the sensors **Game FPS** and **Game frame time** (category "Game"). Outside a game they show 0.
+
+Notes: the log folder is private to your user and cleared when you log out; logs older than a day are deleted.
+A game with its own MangoHud config file (`~/.config/MangoHud/wine-<game>.conf`) ignores the global file, so put the same
+three lines there. Flatpak versions of Steam or Lutris cannot see the log folder by default; give them access with
+`flatpak override --user --filesystem=xdg-run/grafalinux-mangohud <app id>`.
+
 ## Roadmap
-* 0.5.3: CPU power (watts, with an optional one-time permission rule), FPS counter (MangoHud).
 * 0.5.4: media player (MPRIS) widget.
 * 0.5.5: Android widgets (calendar, weather, ...) inside a dashboard.

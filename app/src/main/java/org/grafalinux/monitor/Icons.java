@@ -121,6 +121,7 @@ final class Icons {
             case BYTES_PS:
                 return "network";
             case MHZ:
+            case FPS:
                 return "gauge";
             case SECONDS:
                 return "clock";

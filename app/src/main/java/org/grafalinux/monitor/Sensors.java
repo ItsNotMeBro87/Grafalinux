@@ -20,7 +20,7 @@ final class Sensors {
     /** Set from the settings: show transfer rates in bits instead of bytes. */
     static boolean rateBits = false;
 
-    enum Unit { PERCENT, CELSIUS, MHZ, BYTES, BYTES_PS, RPM, VOLT, WATT, SECONDS, NONE }
+    enum Unit { PERCENT, CELSIUS, MHZ, BYTES, BYTES_PS, RPM, VOLT, WATT, SECONDS, FPS, MS, NONE }
 
     static final class Sensor {
         String id;
@@ -99,12 +99,23 @@ final class Sensors {
     static Table parse(JSONObject s) throws JSONException {
         Table t = new Table();
 
+        // ---- game FPS (only when the PC has the MangoHud logging set up) ----
+        JSONObject fps = s.optJSONObject("fps");
+        if (fps != null) {
+            String fc = "Game";
+            t.add(fc, "fps.fps", "Game FPS", Unit.FPS, opt(fps, "fps"), 165, null);
+            t.add(fc, "fps.frametime", "Game frame time", Unit.MS, opt(fps, "frametime_ms"), 50, null);
+        }
+
         // ---- CPU ----
         JSONObject cpu = s.optJSONObject("cpu");
         if (cpu != null) {
             String cat = "CPU";
             t.add(cat, "cpu.usage", "CPU usage", Unit.PERCENT, opt(cpu, "usage_pct"), 100, "cpu_usage");
             t.add(cat, "cpu.temp", "CPU temperature", Unit.CELSIUS, opt(cpu, "temp_c"), 110, "cpu_temp");
+            double plim = opt(cpu, "power_limit_w");
+            t.add(cat, "cpu.power", "CPU power (package)", Unit.WATT, opt(cpu, "power_w"),
+                    Double.isNaN(plim) ? 100 : plim, null);
             t.add(cat, "cpu.freq", "CPU frequency (average)", Unit.MHZ, opt(cpu, "freq_avg_mhz"), 5000, null);
             t.add(cat, "cpu.freqmax", "CPU frequency (highest core)", Unit.MHZ, opt(cpu, "freq_max_mhz"), 5000, null);
             JSONArray cores = cpu.optJSONArray("cores");
@@ -291,6 +302,10 @@ final class Sensors {
                 return String.format(Locale.US, "%.2f V", v);
             case WATT:
                 return String.format(Locale.US, "%.1f W", v);
+            case FPS:
+                return String.format(Locale.US, "%.0f FPS", v);
+            case MS:
+                return String.format(Locale.US, "%.1f ms", v);
             case SECONDS:
                 return duration(v);
             default:
@@ -320,6 +335,10 @@ final class Sensors {
                 return new String[]{String.format(Locale.US, "%.2f", v), "V"};
             case WATT:
                 return new String[]{String.format(Locale.US, "%.1f", v), "W"};
+            case FPS:
+                return new String[]{String.format(Locale.US, "%.0f", v), "FPS"};
+            case MS:
+                return new String[]{String.format(Locale.US, "%.1f", v), "ms"};
             case SECONDS:
                 return new String[]{duration(v), ""};
             default:

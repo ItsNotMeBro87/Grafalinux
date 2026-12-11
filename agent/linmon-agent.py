@@ -29,7 +29,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 API = 1
 
 
@@ -529,8 +529,161 @@ def network(rates, now):
 # --------------------------------------------------------------------------
 # sampler thread
 # --------------------------------------------------------------------------
+# --------------------------------------------------------------------------
+# CPU package power (watts) from the RAPL energy counters
+# --------------------------------------------------------------------------
+RAPL_GLOB = "/sys/class/powercap/intel-rapl:[0-9]*"      # also used by AMD Zen CPUs on Linux 5.8+
+
+
+def _rapl_packages():
+    """Top-level RAPL domains (one per CPU package), e.g. /sys/class/powercap/intel-rapl:0"""
+    return [d for d in sorted(glob.glob(RAPL_GLOB)) if os.path.basename(d).count(":") == 1]
+
+
+def rapl_status():
+    """'ok' = readable, 'locked' = exists but needs a one-time permission, 'none' = not supported."""
+    pk = _rapl_packages()
+    if not pk:
+        return "none"
+    return "ok" if any(os.access(d + "/energy_uj", os.R_OK) for d in pk) else "locked"
+
+
+class CpuPower:
+    def __init__(self):
+        self.domains = []
+        for d in _rapl_packages():
+            if os.access(d + "/energy_uj", os.R_OK):
+                rng = read_int(d + "/max_energy_range_uj")
+                lim = read_int(d + "/constraint_0_power_limit_uw")
+                self.domains.append({"path": d + "/energy_uj", "range": rng, "limit": lim, "prev": None})
+        self.prev_t = None
+
+    def sample(self, now):
+        """Returns (watts, power_limit_watts); (None, None) when unavailable or on the first sample."""
+        if not self.domains:
+            return None, None
+        total, ok = 0.0, True
+        for dom in self.domains:
+            cur = read_int(dom["path"])
+            if cur is None:
+                ok = False
+                continue
+            prev = dom["prev"]
+            dom["prev"] = cur
+            if prev is None:
+                ok = False
+                continue
+            delta = cur - prev
+            if delta < 0 and dom["range"]:
+                delta += dom["range"]           # the counter wrapped around
+            if delta < 0:
+                ok = False
+                continue
+            total += delta
+        t0, self.prev_t = self.prev_t, now
+        if not ok or t0 is None or now <= t0:
+            return None, None
+        watts = total / 1e6 / (now - t0)
+        if watts > 2000:
+            return None, None
+        lims = [d["limit"] for d in self.domains if d["limit"]]
+        return round(watts, 1), (round(sum(lims) / 1e6, 1) if lims else None)
+
+
+# --------------------------------------------------------------------------
+# game FPS from MangoHud's CSV log (MangoHud must log into fps_dir, see the README)
+# --------------------------------------------------------------------------
+class MangoFps:
+    def __init__(self, folder):
+        self.folder = folder
+        self.cols = {}          # file path -> (fps column, frametime column)
+
+    def _newest(self, now):
+        best, best_mt = None, 0
+        try:
+            entries = list(os.scandir(self.folder))
+        except OSError:
+            return None, 0
+        for e in entries:
+            if not e.name.endswith(".csv") or e.name.endswith("_summary.csv"):
+                continue
+            try:
+                mt = e.stat().st_mtime
+            except OSError:
+                continue
+            if now - mt > 86400:                # old logs of ours: tidy up
+                try:
+                    os.remove(e.path)
+                except OSError:
+                    pass
+                continue
+            if mt > best_mt:
+                best, best_mt = e.path, mt
+        return best, best_mt
+
+    def _columns(self, path):
+        if path in self.cols:
+            return self.cols[path]
+        found = None
+        try:
+            with open(path, "r", errors="ignore") as f:
+                for _ in range(6):
+                    line = f.readline()
+                    if not line:
+                        break
+                    names = [c.strip().lower() for c in line.split(",")]
+                    if "fps" in names and "frametime" in names:
+                        found = (names.index("fps"), names.index("frametime"), len(names))
+                        break
+        except OSError:
+            return None
+        if found:
+            self.cols[path] = found
+        return found
+
+    def sample(self, now):
+        """None = feature off (folder missing). Otherwise a dict; fps is 0 when no game is logging."""
+        if not os.path.isdir(self.folder):
+            return None
+        idle = {"active": False, "fps": 0.0, "frametime_ms": 0.0, "game": ""}
+        path, mt = self._newest(now)
+        if not path or now - mt > 5:
+            return idle
+        cols = self._columns(path)
+        if not cols:
+            return idle
+        try:
+            size = os.path.getsize(path)
+            with open(path, "rb") as f:
+                f.seek(max(0, size - 4096))
+                data = f.read().decode("utf-8", "ignore")
+        except OSError:
+            return idle
+        lines = data.split("\n")
+        if not data.endswith("\n"):
+            lines = lines[:-1]                   # the last line may be half written
+        fps, ft = [], []
+        for ln in reversed(lines):
+            parts = ln.strip().split(",")
+            if len(parts) != cols[2]:
+                continue
+            try:
+                fps.append(float(parts[cols[0]]))
+                ft.append(float(parts[cols[1]]))
+            except ValueError:
+                continue
+            if len(fps) >= 4:
+                break
+        if not fps:
+            return idle
+        name = os.path.basename(path)
+        game = re.sub(r"_\d{4}-\d{2}-\d{2}.*\.csv$", "", name)
+        return {"active": True, "fps": round(sum(fps) / len(fps), 1),
+                "frametime_ms": round(sum(ft) / len(ft), 2), "game": game}
+
+
 class Sampler(threading.Thread):
-    def __init__(self, interval):
+    def __init__(self, interval, fps_dir=None):
         super().__init__(daemon=True)
         self.interval = interval
         self.cpu = Cpu()
@@ -541,6 +694,8 @@ class Sampler(threading.Thread):
         self.latest = None
         self.info = None
         self.stop_ev = threading.Event()
+        self.cpupower = CpuPower()
+        self.fps = MangoFps(fps_dir) if fps_dir else None
 
     def stop(self):
         self.stop_ev.set()
@@ -551,6 +706,7 @@ class Sampler(threading.Thread):
         sensors = self.hwmon.sample()
         cpu = self.cpu.sample()
         cpu["temp_c"] = pick_cpu_temp(sensors)
+        cpu["power_w"], cpu["power_limit_w"] = self.cpupower.sample(time.monotonic())
         try:
             load = list(os.getloadavg())
         except OSError:
@@ -569,6 +725,7 @@ class Sampler(threading.Thread):
             "storage": {"filesystems": filesystems(),
                         "io": disk_io(self.rates, now)},
             "network": network(self.rates, now),
+            "fps": self.fps.sample(now) if self.fps else None,
         }
 
     def build_info(self):
@@ -728,12 +885,14 @@ def main():
     ap.add_argument("--discovery-port", type=int,
                     default=int(os.environ.get("LINMON_DISCOVERY_PORT", str(DISCOVERY_PORT))),
                     help="UDP port that answers the app's network search (0 = off)")
+    ap.add_argument("--fps-dir", default=os.environ.get("LINMON_FPS_DIR", ""),
+                    help="folder that MangoHud logs into: enables the game FPS sensors (see the README)")
     ap.add_argument("--once", action="store_true",
                     help="print one snapshot (plus host info) as JSON and exit")
     ap.add_argument("--verbose", action="store_true", help="log every HTTP request")
     args = ap.parse_args()
 
-    sampler = Sampler(max(0.2, args.interval))
+    sampler = Sampler(max(0.2, args.interval), args.fps_dir or None)
     sampler.info = sampler.build_info()
 
     if args.once:

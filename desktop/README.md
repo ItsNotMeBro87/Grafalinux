@@ -1,4 +1,4 @@
-# Grafalinux Desktop Server (v0.1.1)
+# Grafalinux Desktop Server (v0.2.0)
 
 Start/stop the stats server, set the port and update interval, manage trusted devices (one token each)
 and start it automatically. Python 3.8+, no extra packages needed.
@@ -26,3 +26,10 @@ in" on the settings page, or run `grafalinux-desktop --tray` by hand. KDE Plasma
 backend: install `python-gobject` and `libayatana-appindicator` (package names differ per distro).
     pip install --user pystray pillow
 GNOME needs the "AppIndicator" extension to show tray icons. Without a tray, the page opens in the browser.
+
+## CPU power and FPS (v0.2.0)
+Two extra cards on the settings page:
+* **CPU power:** shows whether your PC can report CPU watts. If it only needs a permission, it shows the command
+  (`enable-cpu-power.sh`, asks for sudo once; `disable-cpu-power.sh` undoes it).
+* **FPS counter (MangoHud):** switch on the FPS sensors and write / remove the MangoHud logging block in
+  `~/.config/MangoHud/MangoHud.conf`. See the main README for Steam and Lutris steps.

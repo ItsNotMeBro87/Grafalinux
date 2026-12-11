@@ -12,6 +12,9 @@ cp "$SRC/grafalinux-desktop.py" "$DEST/"
 if [ -f "$SRC/linmon-agent.py" ]; then cp "$SRC/linmon-agent.py" "$DEST/"
 elif [ -f "$SRC/../agent/linmon-agent.py" ]; then cp "$SRC/../agent/linmon-agent.py" "$DEST/"
 else echo "linmon-agent.py not found (expected in ../agent)."; exit 1; fi
+for f in enable-cpu-power.sh disable-cpu-power.sh; do
+  [ -f "$SRC/$f" ] && cp "$SRC/$f" "$DEST/" && chmod +x "$DEST/$f"
+done
 chmod +x "$DEST/grafalinux-desktop.py"
 
 cat > "$HOME/.local/bin/grafalinux-desktop" <<LAUNCH

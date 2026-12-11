@@ -825,14 +825,22 @@ final class Screens {
                 case MotionEvent.ACTION_MOVE: {
                     float dy = ev.getRawY() - last[0];
                     last[0] = ev.getRawY();
-                    float minT = cards.get(0).getTop() - card.getTop();
-                    float maxT = cards.get(cards.size() - 1).getTop() - card.getTop();
+                    View first = cards.get(0);
+                    View lastCard = cards.get(cards.size() - 1);
+                    float minT = first.getTop() - card.getTop();
+                    float maxT = (lastCard.getTop() + lastCard.getHeight()) - (card.getTop() + card.getHeight());
                     card.setTranslationY(Math.max(minT, Math.min(maxT, card.getTranslationY() + dy)));
-                    float center = card.getTop() + card.getTranslationY() + card.getHeight() / 2f;
-                    int t = 0;
+                    // moving down: the card's bottom edge decides, moving up: its top edge. That way the
+                    // card can always reach the very first and the very last place.
+                    float topEdge = card.getTop() + card.getTranslationY();
+                    float bottomEdge = topEdge + card.getHeight();
+                    int t = from;
                     for (int k = 0; k < cards.size(); k++) {
+                        if (k == from) continue;
                         View o = cards.get(k);
-                        if (k != from && o.getTop() + o.getHeight() / 2f < center) t++;
+                        float mid = o.getTop() + o.getHeight() / 2f;
+                        if (k > from && bottomEdge > mid) t++;
+                        if (k < from && topEdge < mid) t--;
                     }
                     to[0] = t;
                     for (int k = 0; k < cards.size(); k++) {
@@ -1048,7 +1056,7 @@ final class Screens {
         LinearLayout body = Ui.vbox(a);
         sc.root = Ui.scaffold(a, "Credits", v -> a.pop(), body);
         body.addView(Ui.text(a, "Grafalinux System Monitor", 22, Ui.TEXT));
-        Ui.add(body, Ui.text(a, "Version: v0.5.2 Beta", 15, Ui.SUB), 6);
+        Ui.add(body, Ui.text(a, "Version: v0.5.3 Beta", 15, Ui.SUB), 6);
         Ui.add(body, Ui.text(a, "Author: ItsNotMeBro87 and Claude", 15, Ui.TEXT), 18);
         Ui.add(body, Ui.text(a, "License: GPLv3", 15, Ui.TEXT), 18);
         Ui.add(body, Ui.text(a, "This program is free software: you can redistribute it and/or modify it "
