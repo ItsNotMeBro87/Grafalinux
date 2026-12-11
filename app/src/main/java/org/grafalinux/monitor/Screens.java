@@ -2,6 +2,8 @@ package org.grafalinux.monitor;
 
 import android.app.AlertDialog;
 import android.text.InputType;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -587,6 +589,18 @@ final class Screens {
                 a.store.saveSettings();
                 a.applySettings();
             }));
+            body.addView(check(a, "Keep the screen on", st.keepOn, (btn, on) -> {
+                st.keepOn = on;
+                a.store.saveSettings();
+                a.applySettings();
+            }));
+            body.addView(labeled(a, "Orientation", choice(a, "Orientation",
+                    new String[]{"Automatic", "Portrait", "Landscape"}, st.orientation,
+                    which -> {
+                        st.orientation = which;
+                        a.store.saveSettings();
+                        a.applySettings();
+                    })));
             body.addView(labeled(a, "Menu button", choice(a, "Menu button",
                     new String[]{"Always visible", "Auto-hide", "Hidden"}, st.menuMode,
                     which -> {
@@ -596,6 +610,13 @@ final class Screens {
                     })));
             body.addView(Ui.text(a, "The menu always opens with a swipe from the left edge, "
                     + "or from the long-press menu.", 12, Ui.SUB));
+            body.addView(labeled(a, "Dashboard swipe animation", choice(a, "Dashboard swipe animation",
+                    Model.TRANSITION_NAMES, st.transition, which -> {
+                        st.transition = which;
+                        a.store.saveSettings();
+                    })));
+            body.addView(Ui.text(a, "Used when you swipe left or right between dashboards. "
+                    + "Cube and Slide show the next dashboard beside the current one.", 12, Ui.SUB));
 
             body.addView(Ui.header(a, "Experimental: wake the screen"));
             body.addView(labeled(a, "Wake mode", choice(a, "Wake the screen",
@@ -632,18 +653,6 @@ final class Screens {
                         + "reachable; when the PC stops answering, the phone's normal screen timeout applies.",
                         12, Ui.SUB));
             }
-            body.addView(check(a, "Keep the screen on", st.keepOn, (btn, on) -> {
-                st.keepOn = on;
-                a.store.saveSettings();
-                a.applySettings();
-            }));
-            body.addView(labeled(a, "Orientation", choice(a, "Orientation",
-                    new String[]{"Automatic", "Portrait", "Landscape"}, st.orientation,
-                    which -> {
-                        st.orientation = which;
-                        a.store.saveSettings();
-                        a.applySettings();
-                    })));
         };
         build[0].run();
         return sc;
@@ -783,6 +792,9 @@ final class Screens {
                 Ui.add(body, card, 8);
             }
             Ui.add(body, Ui.button(a, "+ New dashboard", v -> newDashboardDialog(a)), 16);
+            Ui.add(body, Ui.button(a, "Import dashboard from text or file", v -> importDialog(a)), 8);
+            Ui.add(body, Ui.button(a, "Share / export all dashboards", v ->
+                    exportDialog(a, new ArrayList<Model.Dashboard>(a.store.dashboards), "grafalinux-dashboards")), 8);
             body.addView(Ui.text(a, "Tap to open. Long-press to set the default, rename, duplicate or "
                     + "delete. Drag the \u2630 handle to change the order: on the main screen, swiping left "
                     + "opens the next dashboard in this list and swiping right the previous one. "
@@ -839,6 +851,7 @@ final class Screens {
                         Model.Dashboard m = a.store.dashboards.remove(from);
                         a.store.dashboards.add(to[0], m);
                         a.store.saveDashboards();
+                        a.rebuildWanted();
                         done.run();
                     } else {
                         for (View c : cards) {
@@ -857,7 +870,7 @@ final class Screens {
 
     private static void dashboardMenu(final MainActivity a, final Model.Dashboard d, final Runnable done) {
         Ui.dialog(a).setTitle(d.name)
-                .setItems(new CharSequence[]{"Open", "Set as default", "Rename", "Duplicate", "Delete"},
+                .setItems(new CharSequence[]{"Open", "Set as default", "Rename", "Duplicate", "Share / export", "Delete"},
                         (dlg, which) -> {
                             switch (which) {
                                 case 0:
@@ -876,11 +889,93 @@ final class Screens {
                                     duplicateDashboard(a, d);
                                     done.run();
                                     break;
+                                case 4: {
+                                    ArrayList<Model.Dashboard> one = new ArrayList<Model.Dashboard>();
+                                    one.add(d);
+                                    exportDialog(a, one, d.name.replaceAll("[^A-Za-z0-9_-]+", "-"));
+                                    break;
+                                }
                                 default:
                                     deleteDashboard(a, d, done);
                                     break;
                             }
                         }).show();
+    }
+
+    /** Share, copy or save one or more dashboards as text. Servers and tokens are never included. */
+    private static void exportDialog(final MainActivity a, List<Model.Dashboard> list, final String fileBase) {
+        final String text;
+        try {
+            text = Share.encode(list);
+        } catch (Exception e) {
+            Ui.toast(a, "Could not create the text");
+            return;
+        }
+        final String title = list.size() == 1 ? list.get(0).name : "Grafalinux dashboards";
+        String size = text.length() < 1024 ? text.length() + " bytes" : (text.length() / 1024) + " KB";
+        Ui.dialog(a).setTitle("Share / export (" + size + ")")
+                .setItems(new CharSequence[]{"Share as text\u2026", "Copy the text", "Save to a file\u2026"},
+                        (dlg, which) -> {
+                            if (which == 0) a.shareText(title, text);
+                            else if (which == 1) a.copyText(text);
+                            else a.saveTextFile(fileBase + ".grafalinux.txt", text);
+                        })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private static void importDialog(final MainActivity a) {
+        Ui.dialog(a).setTitle("Import dashboard")
+                .setItems(new CharSequence[]{"Paste text\u2026", "Open a file\u2026"}, (dlg, which) -> {
+                    if (which == 0) pasteDialog(a);
+                    else a.openTextFile();
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private static void pasteDialog(final MainActivity a) {
+        final EditText box = Ui.edit(a, "Paste the text here (it starts with GRAFALINUX1:)", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        box.setSingleLine(false);
+        box.setMinLines(4);
+        box.setMaxLines(8);
+        try {
+            ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence c = cm.getPrimaryClip().getItemAt(0).coerceToText(a);
+                if (c != null && c.toString().contains(Share.PREFIX)) box.setText(c);
+            }
+        } catch (Exception ignored) {
+        }
+        LinearLayout wrap = Ui.vbox(a);
+        wrap.setPadding(Ui.dp(a, 20), Ui.dp(a, 8), Ui.dp(a, 20), 0);
+        wrap.addView(Ui.text(a, "Imported dashboards use the server of the dashboard you have open now. "
+                + "Sensors your PC does not have will show \"--\".", 12, Ui.SUB));
+        wrap.addView(box);
+        Ui.dialog(a).setTitle("Import dashboard").setView(wrap)
+                .setPositiveButton("Import", (dlg, which) -> importText(a, box.getText().toString()))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    /** Adds the dashboards found in text (pasted, or read from a file) and shows the list again. */
+    static void importText(final MainActivity a, String text) {
+        try {
+            List<Model.Dashboard> list = Share.decode(text, a.dash.serverId);
+            for (Model.Dashboard d : list) {
+                boolean taken = false;
+                for (Model.Dashboard o : a.store.dashboards) {
+                    if (o.name.equals(d.name)) taken = true;
+                }
+                if (taken) d.name = d.name + " (imported)";
+                a.store.dashboards.add(d);
+            }
+            a.store.saveDashboards();
+            Ui.toast(a, list.size() == 1 ? "Imported \"" + list.get(0).name + "\"" : "Imported " + list.size() + " dashboards");
+            a.reopenDashboards();
+        } catch (Exception e) {
+            Ui.dialog(a).setTitle("Could not import")
+                    .setMessage(e.getMessage() != null ? e.getMessage() : "The text could not be read.")
+                    .setPositiveButton("OK", null).show();
+        }
     }
 
     private static void renameDashboard(final MainActivity a, final Model.Dashboard d, final Runnable done) {
@@ -953,7 +1048,7 @@ final class Screens {
         LinearLayout body = Ui.vbox(a);
         sc.root = Ui.scaffold(a, "Credits", v -> a.pop(), body);
         body.addView(Ui.text(a, "Grafalinux System Monitor", 22, Ui.TEXT));
-        Ui.add(body, Ui.text(a, "Version: v0.5.1 Beta", 15, Ui.SUB), 6);
+        Ui.add(body, Ui.text(a, "Version: v0.5.2 Beta", 15, Ui.SUB), 6);
         Ui.add(body, Ui.text(a, "Author: ItsNotMeBro87 and Claude", 15, Ui.TEXT), 18);
         Ui.add(body, Ui.text(a, "License: GPLv3", 15, Ui.TEXT), 18);
         Ui.add(body, Ui.text(a, "This program is free software: you can redistribute it and/or modify it "

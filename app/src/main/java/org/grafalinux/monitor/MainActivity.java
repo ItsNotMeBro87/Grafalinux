@@ -1,11 +1,18 @@
 package org.grafalinux.monitor;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
+import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import android.util.DisplayMetrics;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -18,6 +25,7 @@ import android.view.VelocityTracker;
 import android.view.ViewConfiguration;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -68,6 +76,9 @@ public final class MainActivity extends Activity {
     private float downX, downY;
     private boolean edgeTrack = false;
     private ScrollView homeScroll;         // the dashboard page (slides sideways when you swipe)
+    private ScrollView peekScroll;         // the neighbouring dashboard, shown while you swipe
+    private DashboardView peekView;
+    private int peekIdx = -1;
     private EdgeGlowView glow;             // "end of page" glow on all four edges
     private VelocityTracker vt;
     private boolean swipeTrack = false;    // a possible dashboard swipe (not from the menu edge)
@@ -203,6 +214,18 @@ public final class MainActivity extends Activity {
 
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
+        // the neighbouring dashboard sits underneath and only appears while you swipe
+        peekView = new DashboardView(this);
+        peekView.st = store.settings;
+        peekView.hist = hist;
+        peekScroll = new ScrollView(this);
+        peekScroll.setFillViewport(true);
+        peekScroll.setVerticalScrollBarEnabled(false);
+        peekScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        peekScroll.addView(peekView, new ViewGroup.LayoutParams(MATCH, WRAP));
+        peekScroll.setVisibility(View.GONE);
+        f.addView(peekScroll, new FrameLayout.LayoutParams(MATCH, MATCH));
+
         sv.setVerticalScrollBarEnabled(false);
         sv.setOverScrollMode(View.OVER_SCROLL_NEVER);     // our own glow is drawn instead, on every edge
         sv.addView(dv, new ViewGroup.LayoutParams(MATCH, WRAP));
@@ -411,10 +434,16 @@ public final class MainActivity extends Activity {
         return null;
     }
 
-    private void rebuildWanted() {
+    void rebuildWanted() {
         wanted.clear();
-        for (Model.Widget w : dash.widgets) {
-            for (Model.Series s : w.series) wanted.add(s.sensorId);
+        int idx = store.dashboards.indexOf(dash);
+        for (int k = idx - 1; k <= idx + 1; k++) {      // this dashboard and its neighbours (for the swipe preview)
+            Model.Dashboard d = k == idx ? dash : (k >= 0 && k < store.dashboards.size() && idx >= 0
+                    ? store.dashboards.get(k) : null);
+            if (d == null) continue;
+            for (Model.Widget w : d.widgets) {
+                for (Model.Series s : w.series) wanted.add(s.sensorId);
+            }
         }
     }
 
@@ -635,8 +664,13 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req == REQ_BG && res == RESULT_OK && data != null && data.getData() != null) {
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        if (req == REQ_BG) {
             importBackground(data.getData());
+        } else if (req == REQ_SAVE) {
+            writeSavedFile(data.getData());
+        } else if (req == REQ_OPEN) {
+            readImportFile(data.getData());
         }
     }
 
@@ -952,40 +986,220 @@ public final class MainActivity extends Activity {
         return (idx >= 0 && t >= 0 && t < store.dashboards.size()) ? t : -1;
     }
 
+    private void resetPage(View v) {
+        v.setTranslationX(0);
+        v.setRotationY(0);
+        v.setScaleX(1f);
+        v.setScaleY(1f);
+        v.setAlpha(1f);
+        v.setVisibility(View.VISIBLE);
+        v.setPivotX(v.getWidth() / 2f);
+        v.setPivotY(v.getHeight() / 2f);
+    }
+
+    /** Puts the current page and its neighbour in place for a finger that moved dx pixels sideways. */
+    private void applySwipe(float dx) {
+        float w = Math.max(1, homeScroll.getWidth());
+        float h = Math.max(1, homeScroll.getHeight());
+        float p = Math.max(-1f, Math.min(1f, dx / w));
+        float ap = Math.abs(p);
+        float side = p < 0 ? 1f : -1f;                       // where the neighbour is: +1 right, -1 left
+        View cur = homeScroll;
+        View nb = peekScroll;
+        resetPage(cur);
+        resetPage(nb);
+        if (peekIdx < 0) {
+            nb.setVisibility(View.GONE);
+            return;
+        }
+        float cam = 8000f * getResources().getDisplayMetrics().density;
+        cur.setCameraDistance(cam);
+        nb.setCameraDistance(cam);
+        switch (store.settings.transition) {
+            case 1:                                           // flip: the page turns over
+                if (ap < 0.5f) {
+                    cur.setRotationY(-side * ap * 180f);
+                    nb.setVisibility(View.INVISIBLE);
+                } else {
+                    cur.setVisibility(View.INVISIBLE);
+                    nb.setRotationY(side * (1f - ap) * 180f);
+                }
+                break;
+            case 2:                                           // swivel: the page swings away like a door
+                cur.setPivotX(side > 0 ? 0 : w);
+                cur.setPivotY(h / 2f);
+                cur.setRotationY(-side * ap * 80f);
+                cur.setAlpha(1f - ap * 0.6f);
+                nb.setScaleX(0.9f + 0.1f * ap);
+                nb.setScaleY(0.9f + 0.1f * ap);
+                break;
+            case 3: {                                         // cube: two faces turning around the shared edge
+                float posCur = p;
+                float posNb = p + side;
+                cur.setPivotX(posCur < 0 ? w : 0);
+                cur.setPivotY(h / 2f);
+                cur.setRotationY(-90f * posCur);
+                cur.setTranslationX(posCur * w);
+                nb.setPivotX(posNb < 0 ? w : 0);
+                nb.setPivotY(h / 2f);
+                nb.setRotationY(-90f * posNb);
+                nb.setTranslationX(posNb * w);
+                break;
+            }
+            default:                                          // slide: both pages move together
+                cur.setTranslationX(p * w);
+                nb.setTranslationX((p + side) * w);
+                break;
+        }
+    }
+
+    private void setPeek(int target) {
+        if (target == peekIdx) return;
+        peekIdx = target;
+        if (target >= 0) {
+            peekView.dash = store.dashboards.get(target);
+            peekView.setTable(latest);
+            peekView.relayout();
+            peekScroll.scrollTo(0, 0);
+        }
+    }
+
     private void swipeDrag(MotionEvent e, float dx) {
         float w = Math.max(1, homeScroll.getWidth());
-        if (swipeTarget(dx) >= 0) {
-            homeScroll.setTranslationX(dx);
-            homeScroll.setAlpha(1f - Math.min(1f, Math.abs(dx) / w) * 0.7f);
-        } else {
-            homeScroll.setTranslationX(0);
-            homeScroll.setAlpha(1f);
+        int target = swipeTarget(dx);
+        setPeek(target);
+        applySwipe(target >= 0 ? dx : 0);
+        if (target < 0) {
             glow.pull(dx > 0 ? EdgeGlowView.LEFT : EdgeGlowView.RIGHT, Math.abs(e.getX() - lastX) / w * 1.5f);
         }
     }
 
+    private void endSwipe() {
+        peekIdx = -1;
+        resetPage(homeScroll);
+        resetPage(peekScroll);
+        peekScroll.setVisibility(View.GONE);
+        swipeBusy = false;
+    }
+
     private void finishSwipe(MotionEvent e, boolean up) {
-        float dx = e.getX() - downX;
-        float w = Math.max(1, homeScroll.getWidth());
+        final float dx = e.getX() - downX;
+        final float w = Math.max(1, homeScroll.getWidth());
         vt.computeCurrentVelocity(1000);
         float vx = vt.getXVelocity();
         final int target = swipeTarget(dx);
         boolean fling = Math.abs(vx) > dp(500) && vx * dx > 0;
-        if (up && target >= 0 && (Math.abs(dx) > w * 0.28f || fling)) {
-            swipeBusy = true;
-            final float out = (dx > 0 ? 1 : -1) * w;
-            homeScroll.animate().translationX(out).alpha(0f).setDuration(120).withEndAction(() -> {
-                Model.Dashboard nd = store.dashboards.get(target);
-                switchDashboard(nd);
-                homeScroll.scrollTo(0, 0);
-                homeScroll.setTranslationX(-out * 0.35f);
-                homeScroll.setAlpha(0f);
-                homeScroll.animate().translationX(0).alpha(1f).setDuration(160)
-                        .withEndAction(() -> swipeBusy = false).start();
-                Ui.toast(this, nd.name);
-            }).start();
-        } else {
-            homeScroll.animate().translationX(0).alpha(1f).setDuration(120).start();
+        final boolean commit = up && target >= 0 && (Math.abs(dx) > w * 0.28f || fling);
+        if (target < 0) {
+            endSwipe();
+            return;
         }
+        swipeBusy = true;
+        float from = Math.max(-w, Math.min(w, dx));
+        float to = commit ? (dx > 0 ? w : -w) : 0f;
+        ValueAnimator va = ValueAnimator.ofFloat(from, to);
+        va.setDuration(commit ? 230 : 170);
+        va.setInterpolator(new DecelerateInterpolator());
+        va.addUpdateListener(an -> applySwipe((Float) an.getAnimatedValue()));
+        va.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (commit) {
+                    Model.Dashboard nd = store.dashboards.get(target);
+                    switchDashboard(nd);
+                    homeScroll.scrollTo(0, 0);
+                    Ui.toast(MainActivity.this, nd.name);
+                }
+                endSwipe();
+            }
+        });
+        va.start();
+    }
+
+    // ------------------------------------------------------------------
+    // share / export / import of dashboards (see Share.java)
+    // ------------------------------------------------------------------
+    private static final int REQ_SAVE = 43;
+    private static final int REQ_OPEN = 44;
+    private String pendingSave;
+
+    void shareText(String title, String text) {
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_SUBJECT, title);
+        i.putExtra(Intent.EXTRA_TEXT, text);
+        startActivity(Intent.createChooser(i, "Share dashboard"));
+    }
+
+    void copyText(String text) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Grafalinux dashboard", text));
+        Ui.toast(this, "Copied. Paste it into a chat or note.");
+    }
+
+    void saveTextFile(String name, String text) {
+        pendingSave = text;
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_TITLE, name);
+        startActivityForResult(i, REQ_SAVE);
+    }
+
+    void openTextFile() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startActivityForResult(i, REQ_OPEN);
+    }
+
+    /** Called after an import changed the list of dashboards: shows the list again. */
+    void reopenDashboards() {
+        rebuildWanted();
+        pop();
+        push(Screens.dashboards(this));
+    }
+
+    private void writeSavedFile(final Uri uri) {
+        final String text = pendingSave;
+        pendingSave = null;
+        if (text == null) return;
+        new Thread(() -> {
+            String msg;
+            try {
+                OutputStream out = getContentResolver().openOutputStream(uri);
+                out.write(text.getBytes("UTF-8"));
+                out.close();
+                msg = "Saved";
+            } catch (Exception ex) {
+                msg = "Could not save the file";
+            }
+            final String m = msg;
+            runOnUiThread(() -> Ui.toast(MainActivity.this, m));
+        }).start();
+    }
+
+    private void readImportFile(final Uri uri) {
+        new Thread(() -> {
+            String text = null;
+            try {
+                InputStream in = getContentResolver().openInputStream(uri);
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    bos.write(buf, 0, n);
+                    if (bos.size() > 4 * 1024 * 1024) break;
+                }
+                in.close();
+                if (bos.size() <= 4 * 1024 * 1024) text = bos.toString("UTF-8");
+            } catch (Exception ignored) {
+            }
+            final String t = text;
+            runOnUiThread(() -> {
+                if (t == null) Ui.toast(MainActivity.this, "Could not read that file");
+                else Screens.importText(MainActivity.this, t);
+            });
+        }).start();
     }
 }

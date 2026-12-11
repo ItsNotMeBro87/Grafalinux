@@ -28,6 +28,7 @@ final class Model {
     }
     static final String[] ALIGN_NAMES = {"Left", "Center", "Right"};
     static final String[] NAME_MODE_NAMES = {"Follow global setting", "Show sensor names", "Hide sensor names"};
+    static final String[] TRANSITION_NAMES = {"Slide", "Flip", "Swivel", "Cube"};
     static final String[] CORNER_NAMES = {"Follow global setting", "Rounded", "Sharp"};
     static final String[] CORNER_GLOBAL_NAMES = {"Sharp", "Rounded"};
     static final String[] STYLE_NAMES = {"Follow global setting", "Soft card", "Grafana"};
@@ -349,6 +350,7 @@ final class Model {
         boolean thGradient = false;     // fade gradually towards the warning / critical colours
         int wakeMode = 0;               // experimental: 0 off, 1 when USB power connects, 2 check the PC
         int wakeInterval = 30;          // seconds between checks (mode 2)
+        int transition = 0;             // dashboard swipe animation: 0 slide, 1 flip, 2 swivel, 3 cube
         int panelStyle = 0;             // default look of widgets: 0 soft cards, 1 Grafana
         boolean rounded = false;        // default corners: sharp (false) or rounded
         float batWarn = 30;             // battery: LOW is bad, so warning is above critical

@@ -147,6 +147,7 @@ final class Store {
         s.thGradient = sp.getBoolean("thGradient", false);
         s.wakeMode = sp.getInt("wakeMode", 0);
         s.wakeInterval = sp.getInt("wakeInterval", 30);
+        s.transition = sp.getInt("transition", 0);
         s.panelStyle = sp.getInt("panelStyleV4", 0);
         s.rounded = sp.getBoolean("roundedV4", false);
         s.batWarn = sp.getFloat("batWarn", 30);
@@ -189,6 +190,7 @@ final class Store {
         e.putBoolean("thGradient", s.thGradient);
         e.putInt("wakeMode", s.wakeMode);
         e.putInt("wakeInterval", s.wakeInterval);
+        e.putInt("transition", s.transition);
         e.putInt("panelStyleV4", s.panelStyle);
         e.putBoolean("roundedV4", s.rounded);
         e.putFloat("batWarn", s.batWarn);

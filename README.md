@@ -8,7 +8,7 @@ Customizable live dashboards of your Linux PC's sensors on an Android phone.
 * `agent/` - **linmon-agent**: the Python engine that reads the sensors. The desktop server uses it, and it
   can also run alone.
 
-Version: **v0.5.1 Beta** (app) - Desktop Server 0.1.1 - Agent 0.2.0 - License: GPLv3.
+Version: **v0.5.2 Beta** (app) - Desktop Server 0.1.1 - Agent 0.2.0 - License: GPLv3.
 Traffic is plain HTTP with a token: use it on a trusted home network only.
 
 ---------------------------------------------------------------------------------------------------
@@ -81,7 +81,7 @@ extra packages**. Anything that would need root is listed as such in the release
 
 ---------------------------------------------------------------------------------------------------
 
-## Status (v0.5.1 Beta)
+## Status (v0.5.2 Beta)
 
 * Servers (manual add / edit / remove / find on network), categorised sensor browser, this phone's battery.
 * Several dashboards with a default; grid with padding; drag-and-drop, resize, undo/redo, lock, duplicate widget.
@@ -99,7 +99,18 @@ extra packages**. Anything that would need root is listed as such in the release
   Drag the handle on a dashboard card to reorder them. A soft glow shows when there is no more page in a
   direction (left, right, up or down).
 
+* **New in 0.5.2:**
+  * Share / export: long-press a dashboard in the Dashboards list > **Share / export** (or "Share / export all
+    dashboards" at the bottom). You get one line of text (starts with `GRAFALINUX1:`) that you can share to any
+    app, copy, or save as a file.
+  * Import: Dashboards list > **Import dashboard from text or file**. Paste the text (the app fills it in by
+    itself if it is on the clipboard) or open the saved file. Server addresses and tokens are never included;
+    imported dashboards use the server of the dashboard you have open. Sensors that the new PC does not have show "--".
+  * Settings > Screen > **Dashboard swipe animation**: Slide, Flip, Swivel or Cube. Slide, Swivel and Cube show the
+    next dashboard beside the current one while you swipe.
+  * Settings: "Keep the screen on" and "Orientation" now sit under "Fullscreen"; the experimental wake options are last.
+
 ## Roadmap
-* 0.5.2: export / import / share a dashboard as text.
-* 0.5.3: CPU power (watts), FPS counter.
+* 0.5.3: CPU power (watts, with an optional one-time permission rule), FPS counter (MangoHud).
 * 0.5.4: media player (MPRIS) widget.
+* 0.5.5: Android widgets (calendar, weather, ...) inside a dashboard.
