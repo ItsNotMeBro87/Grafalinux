@@ -1106,6 +1106,23 @@ final class Screens {
         });
         Ui.add(body, title, 4);
 
+        final LinearLayout gMedia = group(body);
+        gMedia.addView(Ui.header(a, "Media player"));
+        String[] parts = {"Album cover", "Title", "Artist", "Album name", "Progress bar", "Previous button",
+                "Play / pause button", "Next button", "Shuffle button", "Repeat button"};
+        for (int i = 0; i < parts.length; i++) {
+            final int bit = 1 << i;
+            Ui.add(gMedia, check(a, parts[i], (w.mediaShow & bit) != 0, (box, on) -> {
+                w.mediaShow = on ? w.mediaShow | bit : w.mediaShow & ~bit;
+                ref.run();
+            }), 2);
+        }
+        gMedia.addView(labeled(a, "Background", choice(a, "Background",
+                new String[]{"Panel (default)", "Album accent colour", "Album cover (experimental)"}, w.mediaBg, which -> {
+                    w.mediaBg = which;
+                    ref.run();
+                })));
+
         final LinearLayout gApp = group(body);
         Ui.add(gApp, Ui.button(a, "Choose Android widget", v -> AndroidWidgets.pick(a, w)), 4);
 
@@ -1315,6 +1332,7 @@ final class Screens {
             boolean hasTitle = w.title.length() > 0;
             boolean graf = w.style == 2 || (w.style == 0 && st.panelStyle == 1);
             boolean ring = t == Model.GAUGE || t == Model.DONUT;
+            show(gMedia, t == Model.MEDIA);
             show(gApp, t == Model.ANDROID);
             show(gText, t == Model.TEXT);
             show(gTitlePos, hasTitle);

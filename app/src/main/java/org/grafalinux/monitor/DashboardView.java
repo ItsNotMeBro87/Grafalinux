@@ -161,6 +161,33 @@ final class DashboardView extends android.view.ViewGroup {
         }
     }
 
+    private String seeking;
+
+    private String barAt(float x, float y) {
+        Model.Widget w = editing ? null : hit(x, y);
+        return w != null && w.type == Model.MEDIA && MediaWidget.onBar(w.id, x, y) ? w.id : null;
+    }
+
+    boolean onSeekBar(float rawX, float rawY) {
+        int[] at = new int[2];
+        getLocationOnScreen(at);
+        return barAt(rawX - at[0], rawY - at[1]) != null;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent e) {
+        int act = e.getActionMasked();
+        if (act == MotionEvent.ACTION_DOWN) seeking = barAt(e.getX(), e.getY());
+        if (seeking == null) return super.dispatchTouchEvent(e);
+        getParent().requestDisallowInterceptTouchEvent(true);
+        boolean up = act == MotionEvent.ACTION_UP;
+        if (act == MotionEvent.ACTION_CANCEL) MediaWidget.cancelSeek();
+        else MediaWidget.seek(seeking, e.getX(), up);
+        if (up || act == MotionEvent.ACTION_CANCEL) seeking = null;
+        invalidate();
+        return true;
+    }
+
     @Override
     public boolean onInterceptTouchEvent(MotionEvent e) {
         return editing;
@@ -746,6 +773,7 @@ final class DashboardView extends android.view.ViewGroup {
             stroke.setColor(G_BORDER);
             c.drawRoundRect(r, cr, cr, stroke);
         }
+        if (w.type == Model.MEDIA) MediaWidget.background(c, r, cr, w.mediaBg);
         if (editing) {
             stroke.setStrokeWidth(1.5f * d);
             stroke.setColor(0xAA4FC3F7);
@@ -786,7 +814,7 @@ final class DashboardView extends android.view.ViewGroup {
                         l, rr, (t + b) / 2f, 1, 12 * d);
             }
         } else if (w.type == Model.MEDIA) {
-            MediaWidget.draw(this, c, w.id, l, t, rr, b, table == null ? null : table.media, st.fontColor);
+            MediaWidget.draw(this, c, w, l, t, rr, b, table == null ? null : table.media, st.fontColor);
         } else if (w.type == Model.TEXT) {
             drawTextWidget(c, w, l, t, rr, b);
         } else if (w.type == Model.CLOCK) {

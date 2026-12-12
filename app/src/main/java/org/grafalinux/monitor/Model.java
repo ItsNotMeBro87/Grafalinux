@@ -142,6 +142,8 @@ final class Model {
         boolean stacked = false;    // stacked bars / concentric gauges
         int appWidgetId = 0;        // Android widget: valid on this phone only
         String appProvider = "";
+        int mediaShow = 255;        // art 1, title 2, artist 4, album 8, bar 16, prev 32, play 64, next 128, shuffle 256, repeat 512
+        int mediaBg = 0;            // 0 card, 1 art accent colour, 2 album cover
         String text = "";           // content of a Text widget
         int corners = 0;            // 0 follow global, 1 rounded, 2 sharp (corners / line ends)
         boolean vertical = false;   // bars: vertical columns instead of horizontal bars
@@ -176,6 +178,8 @@ final class Model {
             o.put("text", text);
             o.put("appWidgetId", appWidgetId);
             o.put("appProvider", appProvider);
+            o.put("mediaShow", mediaShow);
+            o.put("mediaBg", mediaBg);
             o.put("corners", corners);
             o.put("vertical", vertical);
             o.put("ringGap", ringGap);
@@ -213,6 +217,8 @@ final class Model {
             w.text = o.optString("text", "");
             w.appWidgetId = o.optInt("appWidgetId", 0);
             w.appProvider = o.optString("appProvider", "");
+            w.mediaShow = o.optInt("mediaShow", 255);
+            w.mediaBg = o.optInt("mediaBg", 0);
             w.corners = o.optInt("corners", 0);
             w.vertical = o.optBoolean("vertical", false);
             w.ringGap = o.optInt("ringGap", 2);

@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import urlopen
 from urllib.parse import unquote, parse_qs, urlparse
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 API = 1
 
 
@@ -545,12 +545,12 @@ class Media:
         self.art_url = None
         self.art = None           # (id, bytes, content type)
 
-    def _bus(self, *args):
+    def _bus(self, *args, verb="call"):
         env = dict(os.environ)
         run = env.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
         env.setdefault("DBUS_SESSION_BUS_ADDRESS", "unix:path=%s/bus" % run)
         try:
-            p = subprocess.run(["busctl", "--user", "--json=short", "--timeout=1", "call"] + list(args),
+            p = subprocess.run(["busctl", "--user", "--json=short", "--timeout=1", verb, "--"] + list(args),
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2, env=env)
             return json.loads(p.stdout)["data"] if p.returncode == 0 and p.stdout.strip() else None
         except Exception:
@@ -584,7 +584,10 @@ class Media:
         url = md.get("mpris:artUrl", "")
         if url != self.art_url:
             self.art_url, self.art = url, self._load_art(url)
-        return {"active": True, "player": identity, "playing": p.get("PlaybackStatus") == "Playing",
+        self.track = md.get("mpris:trackid", "")
+        self.length_us = md.get("mpris:length", 0)
+        self.shuffle, self.loop = p.get("Shuffle"), p.get("LoopStatus")
+        return {"shuffle": self.shuffle, "loop": self.loop, "can_seek": bool(p.get("CanSeek")), "active": True, "player": identity, "playing": p.get("PlaybackStatus") == "Playing",
                 "title": str(md.get("xesam:title", "")),
                 "artist": ", ".join(artist) if isinstance(artist, list) else str(artist),
                 "album": str(md.get("xesam:album", "")),
@@ -613,12 +616,30 @@ class Media:
             return None
         return hashlib.sha1(b).hexdigest()[:12], b, ct
 
-    def control(self, action):
-        method = {"playpause": "PlayPause", "next": "Next", "previous": "Previous"}.get(action)
+    def control(self, action, position=None):
         name = self.player
-        if not method or not name:
+        if not name:
             return False
-        self._bus(name, "/org/mpris/MediaPlayer2", MPRIS + ".Player", method)
+        at = (name, "/org/mpris/MediaPlayer2")
+        iface = MPRIS + ".Player"
+        simple = {"playpause": "PlayPause", "next": "Next", "previous": "Previous"}.get(action)
+        if simple:
+            self._bus(*at, iface, simple)
+        elif action == "shuffle" and self.shuffle is not None:
+            self.shuffle = not self.shuffle
+            self._bus(*at, iface, "Shuffle", "b", "true" if self.shuffle else "false", verb="set-property")
+        elif action == "repeat" and self.loop is not None:
+            self.loop = {"None": "Playlist", "Playlist": "Track"}.get(self.loop, "None")
+            self._bus(*at, iface, "LoopStatus", "s", self.loop, verb="set-property")
+        elif action == "seek" and isinstance(position, (int, float)) and 0 <= position * 1e6 <= self.length_us:
+            us = int(position * 1e6)
+            if str(self.track).startswith("/"):
+                self._bus(*at, iface, "SetPosition", "ox", self.track, str(us))
+            else:
+                now = self._props(name, iface).get("Position", 0)
+                self._bus(*at, iface, "Seek", "x", str(us - now))
+        else:
+            return False
         return True
 
 
@@ -848,9 +869,9 @@ def make_handler(sampler, token, verbose, auth=None, control=None):
                 return self._send(403, b'{"error":"media control is not allowed for this device"}')
             try:
                 n = int(self.headers.get("Content-Length", "0"))
-                action = json.loads(self.rfile.read(n))["action"] if 0 < n <= 200 else None
-                ok = sampler.media.control(action)
-            except (ValueError, KeyError, TypeError):
+                req = json.loads(self.rfile.read(n)) if 0 < n <= 200 else {}
+                ok = sampler.media.control(req.get("action"), req.get("position_s"))
+            except (ValueError, KeyError, TypeError, AttributeError):
                 ok = False
             self._send(200 if ok else 400, b'{}')
 

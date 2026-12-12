@@ -932,7 +932,9 @@ public final class MainActivity extends Activity {
             downY = e.getY();
             lastX = downX;
             lastY = downY;
-            swipeTrack = canSwipe() && !edgeTrack;
+            boolean onBar = dv.onSeekBar(e.getRawX(), e.getRawY());
+            if (onBar) edgeTrack = false;
+            swipeTrack = canSwipe() && !edgeTrack && !onBar;
             swipeMode = 0;
             if (vt != null) vt.recycle();
             vt = VelocityTracker.obtain();

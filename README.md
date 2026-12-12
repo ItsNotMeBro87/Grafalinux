@@ -8,7 +8,7 @@ Customizable live dashboards of your Linux PC's sensors on an Android phone.
 * `agent/` - **linmon-agent**: the Python engine that reads the sensors. The desktop server uses it, and it
   can also run alone.
 
-Version: **v0.5.5 Beta** (app) - Desktop Server 0.3.0 - Agent 0.4.0 - License: GPLv3.
+Version: **v0.5.6 Beta** (app) - Desktop Server 0.3.1 - Agent 0.4.1 - License: GPLv3.
 Traffic is plain HTTP with a token: use it on a trusted home network only.
 
 ---------------------------------------------------------------------------------------------------
@@ -155,3 +155,7 @@ three lines there. Flatpak versions of Steam or Lutris cannot see the log folder
 Add widget > style **Android widget** > **Choose Android widget**, then approve it if Android asks. Move and resize it
 like any other widget. In edit mode it shows as a placeholder. Widgets are tied to the phone: after importing a layout
 elsewhere, pick them again. Sideways swipes still change dashboards, so swipeable widgets may not swipe.
+
+## Media player options (0.5.6)
+Edit the widget to switch each part and button on or off (shuffle and repeat start off) and to pick the background.
+Long text scrolls. Drag the progress bar to seek (needs "Media control" and a player that allows seeking).
