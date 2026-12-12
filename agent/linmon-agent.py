@@ -18,6 +18,7 @@ import csv
 import glob
 import hmac
 import json
+import hashlib
 import os
 import platform
 import re
@@ -27,9 +28,10 @@ import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.request import urlopen
+from urllib.parse import unquote, parse_qs, urlparse
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 API = 1
 
 
@@ -530,68 +532,96 @@ def network(rates, now):
 # sampler thread
 # --------------------------------------------------------------------------
 # --------------------------------------------------------------------------
-# CPU package power (watts) from the RAPL energy counters
+# media players (MPRIS over the session D-Bus, through systemd's busctl)
 # --------------------------------------------------------------------------
-RAPL_GLOB = "/sys/class/powercap/intel-rapl:[0-9]*"      # also used by AMD Zen CPUs on Linux 5.8+
+MPRIS = "org.mpris.MediaPlayer2"
+ART_LIMIT = 3 * 1024 * 1024
 
 
-def _rapl_packages():
-    """Top-level RAPL domains (one per CPU package), e.g. /sys/class/powercap/intel-rapl:0"""
-    return [d for d in sorted(glob.glob(RAPL_GLOB)) if os.path.basename(d).count(":") == 1]
-
-
-def rapl_status():
-    """'ok' = readable, 'locked' = exists but needs a one-time permission, 'none' = not supported."""
-    pk = _rapl_packages()
-    if not pk:
-        return "none"
-    return "ok" if any(os.access(d + "/energy_uj", os.R_OK) for d in pk) else "locked"
-
-
-class CpuPower:
+class Media:
     def __init__(self):
-        self.domains = []
-        for d in _rapl_packages():
-            if os.access(d + "/energy_uj", os.R_OK):
-                rng = read_int(d + "/max_energy_range_uj")
-                lim = read_int(d + "/constraint_0_power_limit_uw")
-                self.domains.append({"path": d + "/energy_uj", "range": rng, "limit": lim, "prev": None})
-        self.prev_t = None
+        self.filter = ""          # "firefox, spotify"; empty = any player
+        self.player = None        # bus name the buttons act on
+        self.art_url = None
+        self.art = None           # (id, bytes, content type)
 
-    def sample(self, now):
-        """Returns (watts, power_limit_watts); (None, None) when unavailable or on the first sample."""
-        if not self.domains:
-            return None, None
-        total, ok = 0.0, True
-        for dom in self.domains:
-            cur = read_int(dom["path"])
-            if cur is None:
-                ok = False
+    def _bus(self, *args):
+        env = dict(os.environ)
+        run = env.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+        env.setdefault("DBUS_SESSION_BUS_ADDRESS", "unix:path=%s/bus" % run)
+        try:
+            p = subprocess.run(["busctl", "--user", "--json=short", "--timeout=1", "call"] + list(args),
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2, env=env)
+            return json.loads(p.stdout)["data"] if p.returncode == 0 and p.stdout.strip() else None
+        except Exception:
+            return None
+
+    def _props(self, name, iface):
+        d = self._bus(name, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "GetAll", "s", iface)
+        return {k: v["data"] for k, v in d[0].items()} if d else {}
+
+    def sample(self):
+        names = self._bus("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames")
+        want = [w.strip().lower() for w in self.filter.split(",") if w.strip()]
+        found = []
+        for n in (names[0] if names else []):
+            if not n.startswith(MPRIS + "."):
                 continue
-            prev = dom["prev"]
-            dom["prev"] = cur
-            if prev is None:
-                ok = False
+            root = self._props(n, MPRIS)
+            who = " ".join([n[len(MPRIS) + 1:], str(root.get("Identity", "")), str(root.get("DesktopEntry", ""))]).lower()
+            if want and not any(w in who for w in want):
                 continue
-            delta = cur - prev
-            if delta < 0 and dom["range"]:
-                delta += dom["range"]           # the counter wrapped around
-            if delta < 0:
-                ok = False
-                continue
-            total += delta
-        t0, self.prev_t = self.prev_t, now
-        if not ok or t0 is None or now <= t0:
-            return None, None
-        watts = total / 1e6 / (now - t0)
-        if watts > 2000:
-            return None, None
-        lims = [d["limit"] for d in self.domains if d["limit"]]
-        return round(watts, 1), (round(sum(lims) / 1e6, 1) if lims else None)
+            p = self._props(n, MPRIS + ".Player")
+            # playing first, then the current one, then Plasma's browser bridge (it has better metadata)
+            rank = (p.get("PlaybackStatus") == "Playing", n == self.player, "plasma-browser" in n)
+            found.append((rank, n, root.get("Identity", ""), p))
+        if not found:
+            self.player = None
+            return {"active": False}
+        _, self.player, identity, p = max(found, key=lambda f: f[0])
+        md = {k: v["data"] for k, v in p.get("Metadata", {}).items()}
+        artist = md.get("xesam:artist", "")
+        url = md.get("mpris:artUrl", "")
+        if url != self.art_url:
+            self.art_url, self.art = url, self._load_art(url)
+        return {"active": True, "player": identity, "playing": p.get("PlaybackStatus") == "Playing",
+                "title": str(md.get("xesam:title", "")),
+                "artist": ", ".join(artist) if isinstance(artist, list) else str(artist),
+                "album": str(md.get("xesam:album", "")),
+                "length_s": md.get("mpris:length", 0) / 1e6, "position_s": p.get("Position", 0) / 1e6,
+                "art": self.art[0] if self.art else ""}
+
+    def _load_art(self, url):
+        """Only real JPEG / PNG / WEBP data is ever passed on, whatever the player points at."""
+        try:
+            if url.startswith("file://"):
+                path = unquote(urlparse(url).path)
+                if not os.path.isfile(path):
+                    return None
+                with open(path, "rb") as f:
+                    b = f.read(ART_LIMIT + 1)
+            elif url.startswith("https://"):
+                with urlopen(url, timeout=2) as r:
+                    b = r.read(ART_LIMIT + 1)
+            else:
+                return None
+        except Exception:
+            return None
+        ct = ("image/jpeg" if b[:3] == b"\xff\xd8\xff" else "image/png" if b[:4] == b"\x89PNG"
+              else "image/webp" if b[8:12] == b"WEBP" else None)
+        if not ct or len(b) > ART_LIMIT:
+            return None
+        return hashlib.sha1(b).hexdigest()[:12], b, ct
+
+    def control(self, action):
+        method = {"playpause": "PlayPause", "next": "Next", "previous": "Previous"}.get(action)
+        name = self.player
+        if not method or not name:
+            return False
+        self._bus(name, "/org/mpris/MediaPlayer2", MPRIS + ".Player", method)
+        return True
 
 
-# --------------------------------------------------------------------------
-# game FPS from MangoHud's CSV log (MangoHud must log into fps_dir, see the README)
 # --------------------------------------------------------------------------
 class MangoFps:
     def __init__(self, folder):
@@ -647,7 +677,7 @@ class MangoFps:
             return None
         idle = {"active": False, "fps": 0.0, "frametime_ms": 0.0, "game": ""}
         path, mt = self._newest(now)
-        if not path or now - mt > 5:
+        if not path or now - mt > 8:
             return idle
         cols = self._columns(path)
         if not cols:
@@ -694,7 +724,7 @@ class Sampler(threading.Thread):
         self.latest = None
         self.info = None
         self.stop_ev = threading.Event()
-        self.cpupower = CpuPower()
+        self.media = Media()
         self.fps = MangoFps(fps_dir) if fps_dir else None
 
     def stop(self):
@@ -706,7 +736,6 @@ class Sampler(threading.Thread):
         sensors = self.hwmon.sample()
         cpu = self.cpu.sample()
         cpu["temp_c"] = pick_cpu_temp(sensors)
-        cpu["power_w"], cpu["power_limit_w"] = self.cpupower.sample(time.monotonic())
         try:
             load = list(os.getloadavg())
         except OSError:
@@ -726,6 +755,7 @@ class Sampler(threading.Thread):
                         "io": disk_io(self.rates, now)},
             "network": network(self.rates, now),
             "fps": self.fps.sample(now) if self.fps else None,
+            "media": self.media.sample(),
         }
 
     def build_info(self):
@@ -786,8 +816,9 @@ setInterval(tick,1000);tick();
 </script></body></html>"""
 
 
-def make_handler(sampler, token, verbose, auth=None):
-    """auth: optional callable (supplied_token, client_ip) -> bool; replaces the single --token check."""
+def make_handler(sampler, token, verbose, auth=None, control=None):
+    """control: callable (token) -> bool, may this device use the media buttons.
+    auth: optional callable (supplied_token, client_ip) -> bool; replaces the single --token check."""
     class Handler(BaseHTTPRequestHandler):
         server_version = "linmon-agent/" + VERSION
         protocol_version = "HTTP/1.1"   # keep-alive: the phone reuses one connection
@@ -804,6 +835,24 @@ def make_handler(sampler, token, verbose, auth=None):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
+
+        def _token(self):
+            h = self.headers.get("Authorization", "")
+            return h[7:] if h.startswith("Bearer ") else ""
+
+        def do_POST(self):
+            self.close_connection = True
+            if urlparse(self.path).path != "/api/v1/media" or not self._authorized({}):
+                return self._send(401, b'{"error":"unauthorized"}')
+            if control is None or not control(self._token()):
+                return self._send(403, b'{"error":"media control is not allowed for this device"}')
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                action = json.loads(self.rfile.read(n))["action"] if 0 < n <= 200 else None
+                ok = sampler.media.control(action)
+            except (ValueError, KeyError, TypeError):
+                ok = False
+            self._send(200 if ok else 400, b'{}')
 
         def _authorized(self, query):
             if auth is None and not token:
@@ -830,7 +879,14 @@ def make_handler(sampler, token, verbose, auth=None):
                     snap = sampler.get_latest()
                     if snap is None:
                         return self._send(503, b'{"error":"warming up"}')
+                    if snap.get("media"):
+                        allowed = bool(control and control(self._token()))
+                        snap = dict(snap, media=dict(snap["media"], control=allowed))
                     return self._send(200, json.dumps(snap, separators=(",", ":")).encode())
+                if url.path == "/api/v1/media/art":
+                    art = sampler.media.art
+                    if art:
+                        return self._send(200, art[1], art[2])
                 if url.path == "/api/v1/info":
                     return self._send(200, json.dumps(sampler.info, separators=(",", ":")).encode())
             self._send(404, b'{"error":"not found"}')

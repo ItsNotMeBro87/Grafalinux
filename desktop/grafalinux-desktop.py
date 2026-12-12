@@ -26,7 +26,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "grafalinux")
 CONF_FILE = os.path.join(CONF_DIR, "config.json")
@@ -42,7 +42,6 @@ MANGO_CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduse
                           "MangoHud", "MangoHud.conf")
 MANGO_BEGIN = "# >>> grafalinux (managed block: remove it from the Grafalinux settings page) >>>"
 MANGO_END = "# <<< grafalinux <<<"
-ENABLE_CPU_POWER = os.path.join(HERE, "enable-cpu-power.sh")
 
 
 def fps_dir():
@@ -53,8 +52,30 @@ def fps_dir():
     return "/tmp/grafalinux-mangohud-%d" % os.getuid()
 
 
+def mango_conf_files():
+    """The global MangoHud.conf plus every per-game config next to it (wine-Cemu.conf, Game.conf, ...)."""
+    d = os.path.dirname(MANGO_CONF)
+    out = [MANGO_CONF]
+    try:
+        for name in sorted(os.listdir(d)):
+            p = os.path.join(d, name)
+            if name.endswith(".conf") and p != MANGO_CONF and os.path.isfile(p):
+                out.append(p)
+    except OSError:
+        pass
+    return out
+
+
+def _has_block(path):
+    try:
+        with open(path) as f:
+            return MANGO_BEGIN in f.read()
+    except OSError:
+        return False
+
+
 def mango_conf_state():
-    """(block written?, other output_folder lines that could clash)"""
+    """(block written in the global file?, other output_folder lines that could clash)"""
     try:
         with open(MANGO_CONF) as f:
             text = f.read()
@@ -71,9 +92,9 @@ def mango_conf_state():
     return MANGO_BEGIN in text, other
 
 
-def mango_conf_write(remove=False):
+def _apply_block(path, remove):
     try:
-        with open(MANGO_CONF) as f:
+        with open(path) as f:
             lines = f.read().splitlines()
     except OSError:
         lines = []
@@ -90,9 +111,193 @@ def mango_conf_write(remove=False):
     if not remove:
         out += ["", MANGO_BEGIN, "output_folder=" + fps_dir(), "autostart_log=1", "log_interval=500",
                 "log_duration=0", MANGO_END]
-    os.makedirs(os.path.dirname(MANGO_CONF), exist_ok=True)
-    with open(MANGO_CONF, "w") as f:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
         f.write("\n".join(out).lstrip("\n") + "\n")
+
+
+def mango_conf_write(remove=False):
+    """MangoHud uses the first config it finds, so the block goes into the global file and into every
+    per-game file that already exists (a per-game file would otherwise hide the global one)."""
+    files = mango_conf_files()
+    if remove:
+        files = [p for p in files if _has_block(p)]
+    for p in files:
+        _apply_block(p, remove)
+
+
+def _mangohud_processes():
+    """Running programs that have MangoHud loaded (looks at /proc, your own processes only)."""
+    found = {}
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/maps" % pid) as f:
+                if "mangohud" not in f.read().lower():
+                    continue
+            with open("/proc/%s/comm" % pid) as f:
+                name = f.read().strip()
+        except OSError:
+            continue
+        found[name] = found.get(name, 0) + 1
+    return found
+
+
+def _proc_details(pid):
+    """What a MangoHud-loaded process uses: graphics library and the MangoHud-related environment."""
+    d = {"vulkan": False, "gl": False, "libs": set(), "env": {}}
+    try:
+        with open("/proc/%s/maps" % pid) as f:
+            for line in f:
+                low = line.lower()
+                if "libvulkan" in low:
+                    d["vulkan"] = True
+                if "libgl.so" in low or "libglx" in low or "libegl" in low or "opengl32" in low:
+                    d["gl"] = True
+                if "mangohud" in low:
+                    d["libs"].add(os.path.basename(line.split()[-1]))
+        with open("/proc/%s/environ" % pid, "rb") as f:
+            for item in f.read().split(b"\0"):
+                k, _, v = item.decode("utf-8", "ignore").partition("=")
+                if k.startswith("MANGOHUD") or k in ("DISABLE_MANGOHUD", "VK_INSTANCE_LAYERS", "LD_PRELOAD"):
+                    d["env"][k] = v
+    except OSError:
+        pass
+    return d
+
+
+def _mangohud_pids():
+    out = {}
+    for pid in os.listdir("/proc"):
+        if pid.isdigit():
+            try:
+                with open("/proc/%s/maps" % pid) as f:
+                    if "mangohud" not in f.read().lower():
+                        continue
+                with open("/proc/%s/comm" % pid) as f:
+                    out[pid] = f.read().strip()
+            except OSError:
+                continue
+    return out
+
+
+def fps_report(cfg, server=None):
+    """Walks the whole FPS chain and says where it breaks. Returns [(level, text)], level ok / bad / info."""
+    rep = []
+
+    def add(level, text):
+        rep.append((level, text))
+
+    c = cfg.data
+    folder = fps_dir()
+    now = time.time()
+    add("ok" if c.get("fps") else "bad",
+        "FPS option is on." if c.get("fps") else "FPS option is OFF: tick it in the FPS card, then check again.")
+    if server is not None:
+        add("ok" if server.running else "bad", "Server is running." if server.running else "Server is stopped.")
+    add("ok" if shutil.which("mangohud") else "info",
+        "MangoHud program found." if shutil.which("mangohud")
+        else "No 'mangohud' command in PATH. That is fine if Lutris or a Flatpak brings its own copy.")
+    confs = mango_conf_files()
+    others = [p for p in confs if p != MANGO_CONF]
+    if others:
+        names = ", ".join(os.path.basename(p) + (" (has our block)" if _has_block(p) else " (WITHOUT our block)")
+                          for p in others)
+        add("info", "Per-game MangoHud configs found: %s. MangoHud uses the first matching file, so a per-game file "
+                    "hides the global one. 'Write the MangoHud logging settings' adds the block to all of them." % names)
+    written, clash = mango_conf_state()
+    add("ok" if written else "bad",
+        ("Grafalinux block found in %s." % MANGO_CONF) if written
+        else "The MangoHud logging block is NOT written. Press 'Write the MangoHud logging settings'.")
+    if clash:
+        add("bad", "MangoHud.conf has other output_folder / autostart_log lines outside the Grafalinux block.")
+    add("ok" if os.path.isdir(folder) else "bad",
+        ("Log folder exists: " + folder) if os.path.isdir(folder)
+        else "Log folder is missing: " + folder + " (start the server with the FPS option on)")
+
+    pids = _mangohud_pids()
+    procs = {}
+    for name in pids.values():
+        procs[name] = procs.get(name, 0) + 1
+    if procs:
+        add("ok", "MangoHud is loaded in: " + ", ".join(sorted(procs)))
+        shown = 0
+        for pid, name in pids.items():           # the processes that actually draw something
+            det = _proc_details(pid)
+            if not (det["vulkan"] or det["gl"]) or shown >= 2:
+                continue
+            shown += 1
+            api = "Vulkan" if det["vulkan"] else "OpenGL"
+            add("info", "%s uses %s. MangoHud libraries: %s" % (name, api, ", ".join(sorted(det["libs"])) or "?"))
+            for k, v in sorted(det["env"].items()):
+                add("info", "   %s=%s" % (k, v[:120]))
+        if not shown:
+            add("bad", "None of those programs uses a graphics library (Vulkan / OpenGL) yet, so MangoHud has nothing to draw on.")
+    else:
+        add("info", "No running program with MangoHud loaded was seen (they may run inside a container, which is fine "
+                    "if the log below shows up).")
+
+    def csvs(d):
+        out = []
+        try:
+            for e in os.scandir(d):
+                if e.name.endswith(".csv") and not e.name.endswith("_summary.csv") and e.is_file():
+                    out.append((e.stat().st_mtime, e.name, e.stat().st_size))
+        except OSError:
+            pass
+        return sorted(out, reverse=True)
+
+    mine = csvs(folder)
+    if mine:
+        mt, name, size = mine[0]
+        age = int(now - mt)
+        add("ok" if age <= 8 else "bad", "Newest log: %s (%d bytes, updated %d s ago)." % (name, size, age))
+        try:
+            with open(os.path.join(folder, name), "r", errors="ignore") as f:
+                head = [f.readline().strip() for _ in range(5)]
+            cols = [h for h in head if "fps" in h.lower().split(",") and "frametime" in h.lower().split(",")]
+            add("ok" if cols else "bad",
+                "Found the fps / frametime columns." if cols else "Could not find an 'fps,frametime,...' header line in the log.")
+        except OSError:
+            pass
+    else:
+        add("bad", "The log folder is empty: MangoHud has not written any log there.")
+
+    # logs that MangoHud wrote somewhere else: the game is not using our settings
+    elsewhere = []
+    home = os.path.expanduser("~")
+    for d in (home, "/tmp/MangoHud", "/tmp", home + "/mangologs", home + "/.local/share/goverlay",
+              home + "/Documents", home + "/Downloads"):
+        for mt, name, size in csvs(d):
+            if now - mt < 3600 and ("_20" in name):
+                elsewhere.append("%s/%s (%d s ago)" % (d, name, int(now - mt)))
+    if elsewhere and not mine:
+        add("bad", "MangoHud IS logging, but somewhere else: " + "; ".join(elsewhere[:3]))
+
+    # what it means (a fresh log in our folder is proof enough that everything works)
+    fresh = bool(mine) and now - mine[0][0] <= 8
+    if not c.get("fps") or not written:
+        add("info", "NEXT STEP: finish the two FPS settings above (tick the box, write the settings), restart the game.")
+    elif fresh:
+        add("info", "The chain works: MangoHud is logging into the right folder. If the phone still shows 0, stop and start "
+                    "the server once and reopen the sensors on the phone.")
+    elif mine:
+        add("info", "A log exists but is not being updated: the game closed or stopped logging. Start the game again.")
+    elif elsewhere:
+        add("info", "NEXT STEP: the game uses a different MangoHud config (a per-game .conf, a Flatpak, or MANGOHUD_CONFIG). "
+                    "Put output_folder=%s, autostart_log=1 and log_interval=500 into that config, or set them with "
+                    "MANGOHUD_CONFIG in the game's environment variables." % folder)
+    elif not procs:
+        add("info", "NEXT STEP: MangoHud is not loaded in any running game. Check that the game really starts with MangoHud "
+                    "(you should see its overlay in the game), then check again while the game runs.")
+    else:
+        add("info", "NEXT STEP: MangoHud is loaded but writes no log. If the game also shows no MangoHud overlay, MangoHud is "
+                    "not hooking the game's graphics (some Wine / Proton setups, or the game's other graphics API). "
+                    "Test MangoHud alone with:  mangohud vkcube   (then run this check again while it is open). "
+                    "If the overlay and the log work there, the Grafalinux side is fine and the problem is MangoHud + that game.")
+    return rep
+
 
 
 # --------------------------------------------------------------------------
@@ -113,7 +318,7 @@ def load_agent():
 # --------------------------------------------------------------------------
 class Config:
     DEFAULTS = {"enabled": True, "port": 8787, "interval": 1.0, "discovery": True,
-                "admin_port": 8790, "fps": False, "devices": []}
+                "admin_port": 8790, "fps": False, "media_filter": "", "devices": []}
 
     def __init__(self):
         self.lock = threading.RLock()
@@ -184,10 +389,12 @@ class Server:
                 folder = fps_dir()
                 os.makedirs(folder, mode=0o700, exist_ok=True)
             sampler = self.agent.Sampler(max(0.2, float(c["interval"])), folder)
+            sampler.media.filter = c.get("media_filter", "")
             sampler.info = sampler.build_info()
             try:
                 httpd = self.agent.ThreadingHTTPServer(("0.0.0.0", int(c["port"])),
-                                                       self.agent.make_handler(sampler, "", False, auth=self.auth))
+                                                       self.agent.make_handler(sampler, "", False, auth=self.auth,
+                                                       control=self.may_control))
             except OSError as e:
                 self.error = "Cannot use port %s: %s" % (c["port"], e.strerror or e)
                 raise
@@ -218,6 +425,10 @@ class Server:
         self.stop()
         time.sleep(0.2)
         self.start()
+
+    def may_control(self, token):
+        return any(d.get("media_control") and hmac.compare_digest(token.encode(), d["token"].encode())
+                   for d in list(self.cfg.data["devices"]))
 
     def auth(self, supplied, ip):
         if not self.running or not supplied:
@@ -371,14 +582,13 @@ class Manager:
         for d in c["devices"]:
             seen = self.server.seen.get(d["id"])
             ts, ip = (seen if seen else (d.get("last_seen", 0), d.get("last_ip", "")))
-            devs.append({"id": d["id"], "name": d["name"], "token": d["token"],
+            devs.append({"id": d["id"], "name": d["name"], "token": d["token"], "media_control": bool(d.get("media_control")),
                          "ago": int(now - ts) if ts else None, "ip": ip})
         return {"version": VERSION, "running": self.server.running, "error": self.server.error,
                 "port": c["port"], "interval": c["interval"], "discovery": c["discovery"],
                 "intervals": INTERVALS, "ips": local_ips(), "hostname": socket.gethostname(),
                 "devices": devs, "autostart": autostart_state(), "discovery_port": self.agent.DISCOVERY_PORT,
-                "cpu_power": {"status": self.agent.rapl_status(),
-                              "command": "sh " + shlex.quote(ENABLE_CPU_POWER)},
+                "media_filter": c.get("media_filter", ""),
                 "fps": self.fps_state()}
 
     def fps_state(self):
@@ -450,6 +660,16 @@ class Manager:
                             d["token"] = secrets.token_urlsafe(18)
                 self.cfg.save()
             return {}
+        if path == "/api/media":
+            if "filter" in body:
+                c["media_filter"] = str(body["filter"])[:200]
+                if self.server.sampler:
+                    self.server.sampler.media.filter = c["media_filter"]
+            for d in c["devices"]:
+                if d["id"] == body.get("id"):
+                    d["media_control"] = bool(body.get("control"))
+            self.cfg.save()
+            return {}
         if path == "/api/autostart":
             err = set_autostart(bool(body.get("enable")), bool(body.get("boot")))
             try:
@@ -465,6 +685,8 @@ class Manager:
                     self.cfg.save()
                     if self.server.running:
                         self.server.restart()
+                elif a == "check":
+                    return {"report": fps_report(self.cfg, self.server)}
                 elif a == "conf_write":
                     mango_conf_write(False)
                 elif a == "conf_remove":
@@ -580,13 +802,15 @@ table{width:100%;border-collapse:collapse}td{padding:6px 4px;border-top:1px soli
  <div class="dim">Each device has its own token. Type it into the phone app. Removing a device cuts it off immediately.</div>
  <table id="devs"></table>
  <div class="row"><input id="newName" placeholder="Device name, e.g. My phone" maxlength="40"><button class="pri" id="add">Add device</button><span class="err" id="devErr"></span></div></div>
-<div class="card"><h2>CPU power (watts)</h2>
- <div id="rapl" class="dim"></div>
- <div class="row" id="raplCmdRow" style="display:none"><span class="mono" id="raplCmd"></span><button id="raplCopy">Copy</button></div></div>
+<div class="card"><h2>Media player</h2>
+ <div class="row"><input id="mf" placeholder="e.g. firefox, spotify" size="30"><button id="mfSave">Save filter</button></div>
+ <div class="dim">Comma separated. Empty = any player. "firefox" matches anything playing in Firefox. Trusted devices can see what is playing.
+ The buttons work only for devices with "Media control" ticked above. Traffic is plain HTTP, so allow it on a trusted network only.</div></div>
 <div class="card"><h2>FPS counter (MangoHud)</h2>
  <div class="row"><label><input type="checkbox" id="fpsOn"> Send the FPS of the running game to the phone</label></div>
  <div class="dim" id="fpsInfo"></div>
- <div class="row"><button id="fpsConf">Write the MangoHud logging settings</button><button id="fpsConfOff">Remove them</button><span class="err" id="fpsErr"></span></div>
+ <div class="row"><button id="fpsConf">Write the MangoHud logging settings</button><button id="fpsConfOff">Remove them</button><button id="fpsCheck">Check FPS setup</button><span class="err" id="fpsErr"></span></div>
+ <pre id="fpsReport" class="mono" style="white-space:pre-wrap;margin:8px 0 0"></pre>
  <div class="dim">Needs MangoHud (install it with your package manager, or as a Flatpak) and a game started with MangoHud:
  in Steam use the launch option <span class="mono">mangohud %command%</span>; in Lutris turn on the MangoHud option for the game
  (or add the variable <span class="mono">MANGOHUD=1</span>). The FPS sensors then appear in the phone's sensor list under "Game".</div></div>
@@ -618,6 +842,8 @@ function render(s,full){
   var rg=el('button','New token');rg.onclick=function(){if(confirm('Create a new token for "'+d.name+'"? The old one stops working.'))post('/api/device',{action:'regen',id:d.id}).then(load)};
   var rm=el('button','Remove','bad');rm.onclick=function(){if(confirm('Remove "'+d.name+'"?'))post('/api/device',{action:'remove',id:d.id}).then(load)};
   x.appendChild(rg);x.appendChild(document.createTextNode(' '));x.appendChild(rm);
+  var ml=el('label',' Media control','dim'),mc=el('input');mc.type='checkbox';mc.checked=d.media_control;ml.prepend(mc);
+  mc.onchange=function(){post('/api/media',{id:d.id,control:mc.checked}).then(function(){load()})};a.appendChild(el('br'));a.appendChild(ml);
   r.appendChild(a);r.appendChild(b);r.appendChild(c);r.appendChild(x);t.appendChild(r)});
  if(!s.devices.length){var r=el('tr'),c=el('td','No devices: nobody can connect. Add one below.','err');r.appendChild(c);t.appendChild(r)}
  if(full){$('port').value=s.port;$('disc').checked=s.discovery;var iv=$('interval');iv.innerHTML='';
@@ -628,10 +854,7 @@ function render(s,full){
   $('autoInfo').textContent=s.autostart.method==='systemd'?'Uses a systemd user service.':'Uses an autostart entry.'}}
 function load(full){return fetch('/api/state').then(function(r){return r.json()}).then(function(s){render(s,full!==false&&!S||full===true)})}
 function renderExtras(s){
- var r=s.cpu_power,t=$('rapl'),row=$('raplCmdRow');
- if(r.status==='ok'){t.textContent='Available: "CPU power (package)" is in the phone\'s sensor list.';row.style.display='none'}
- else if(r.status==='locked'){t.textContent='This CPU has a power counter, but Linux only lets root read it. A one-time, optional permission (it asks for your password) makes it readable. Run this in a terminal, then restart the server:';row.style.display='';$('raplCmd').textContent=r.command}
- else{t.textContent='This PC does not offer a CPU power counter.';row.style.display='none'}
+ if(document.activeElement!==$('mf'))$('mf').value=s.media_filter;
  var f=s.fps;$('fpsOn').checked=f.enabled;
  var i=[];
  i.push(f.mangohud?'MangoHud found.':'MangoHud was not found in PATH (a Flatpak install is not detected).');
@@ -641,8 +864,10 @@ function renderExtras(s){
  $('fpsInfo').textContent=i.join(' ')}
 $('fpsOn').onchange=function(){post('/api/fps',{action:this.checked?'enable':'disable'}).then(function(){load()})};
 $('fpsConf').onclick=function(){post('/api/fps',{action:'conf_write'}).then(function(r){$('fpsErr').textContent=r.error||'';load()})};
+$('fpsCheck').onclick=function(){$('fpsReport').textContent='Checking...';post('/api/fps',{action:'check'}).then(function(r){
+ $('fpsReport').textContent=(r.report||[]).map(function(x){return (x[0]==='ok'?'[ok]  ':x[0]==='bad'?'[!!]  ':'      ')+x[1]}).join('\n')})};
 $('fpsConfOff').onclick=function(){post('/api/fps',{action:'conf_remove'}).then(function(r){$('fpsErr').textContent=r.error||'';load()})};
-$('raplCopy').onclick=function(){navigator.clipboard.writeText($('raplCmd').textContent);$('raplCopy').textContent='Copied';setTimeout(function(){$('raplCopy').textContent='Copy'},1200)};
+$('mfSave').onclick=function(){post('/api/media',{filter:$('mf').value}).then(function(){load()})};
 $('toggle').onclick=function(){post('/api/server',{action:S.running?'stop':'start'}).then(function(){load()})};
 $('save').onclick=function(){post('/api/config',{port:$('port').value,interval:$('interval').value,discovery:$('disc').checked}).then(function(r){$('cfgErr').textContent=r.error||'';load(true)})};
 $('add').onclick=function(){post('/api/device',{action:'add',name:$('newName').value}).then(function(r){$('devErr').textContent=r.error||'';if(!r.error)$('newName').value='';load()})};
@@ -765,6 +990,7 @@ def main():
     ap.add_argument("--background", action="store_true", help="no tray icon, do not open the browser")
     ap.add_argument("--open", action="store_true", help="open the settings page of the running instance")
     ap.add_argument("--no-tray", action="store_true")
+    ap.add_argument("--check-fps", action="store_true", help="check the MangoHud / FPS setup and exit")
     ap.add_argument("--tray", action="store_true",
                     help="only show the tray icon for the server that is already running in the background")
     ap.add_argument("--admin-port", type=int, help="port of the settings page (default 8790)")
@@ -773,6 +999,10 @@ def main():
     cfg = Config()
     if args.admin_port:
         cfg.data["admin_port"] = args.admin_port
+    if args.check_fps:
+        for level, text in fps_report(cfg):
+            print({"ok": "[ok]  ", "bad": "[!!]  "}.get(level, "      ") + text)
+        return
     if args.tray:
         sys.exit(0 if run_tray_client(cfg) else 1)
     mgr_key = admin_key()

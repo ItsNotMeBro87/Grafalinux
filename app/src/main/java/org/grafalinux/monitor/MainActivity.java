@@ -779,6 +779,7 @@ public final class MainActivity extends Activity {
             dv.setTable(null);
         }
         status.setVisibility(View.GONE);
+        MediaWidget.server = target;
         poller.start(target, store.settings.intervalMs, listener);
     }
 

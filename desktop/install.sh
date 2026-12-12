@@ -12,9 +12,7 @@ cp "$SRC/grafalinux-desktop.py" "$DEST/"
 if [ -f "$SRC/linmon-agent.py" ]; then cp "$SRC/linmon-agent.py" "$DEST/"
 elif [ -f "$SRC/../agent/linmon-agent.py" ]; then cp "$SRC/../agent/linmon-agent.py" "$DEST/"
 else echo "linmon-agent.py not found (expected in ../agent)."; exit 1; fi
-for f in enable-cpu-power.sh disable-cpu-power.sh; do
-  [ -f "$SRC/$f" ] && cp "$SRC/$f" "$DEST/" && chmod +x "$DEST/$f"
-done
+rm -f "$DEST/enable-cpu-power.sh" "$DEST/disable-cpu-power.sh"
 chmod +x "$DEST/grafalinux-desktop.py"
 
 cat > "$HOME/.local/bin/grafalinux-desktop" <<LAUNCH
@@ -36,3 +34,8 @@ ENTRY
 echo "Installed. Start it from your app menu, or run:  grafalinux-desktop"
 echo "(If the command is not found, add ~/.local/bin to your PATH.)"
 echo "Optional tray icon:  pip install --user pystray pillow"
+if [ -f /etc/udev/rules.d/90-grafalinux-rapl.rules ]; then
+  echo
+  echo "SECURITY: an old Grafalinux CPU power permission is still active. Remove it, then reboot:"
+  echo "    sudo rm /etc/udev/rules.d/90-grafalinux-rapl.rules"
+fi

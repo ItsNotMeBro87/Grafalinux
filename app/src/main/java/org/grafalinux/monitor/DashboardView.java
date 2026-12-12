@@ -74,6 +74,7 @@ final class DashboardView extends View {
             public boolean onSingleTapUp(MotionEvent e) {
                 Model.Widget w = hit(e.getX(), e.getY());
                 if (editing && w != null && host != null) host.onWidgetTap(w);
+                if (!editing && w != null && w.type == Model.MEDIA) MediaWidget.tap(DashboardView.this, w.id, e.getX(), e.getY());
                 return true;
             }
 
@@ -717,7 +718,9 @@ final class DashboardView extends View {
             if (b - t < 4) return;
         }
 
-        if (w.type == Model.TEXT) {
+        if (w.type == Model.MEDIA) {
+            MediaWidget.draw(this, c, w.id, l, t, rr, b, table == null ? null : table.media, st.fontColor);
+        } else if (w.type == Model.TEXT) {
             drawTextWidget(c, w, l, t, rr, b);
         } else if (w.type == Model.CLOCK) {
             drawClock(c, w, l, t, rr, b);

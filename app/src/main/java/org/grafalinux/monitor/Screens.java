@@ -1076,7 +1076,7 @@ final class Screens {
         final Screen sc = new Screen() {
             @Override
             void onClose() {
-                boolean needsSensors = w.type != Model.TEXT && w.type != Model.CLOCK;
+                boolean needsSensors = w.type != Model.TEXT && w.type != Model.CLOCK && w.type != Model.MEDIA;
                 if (isNew && needsSensors && w.series.isEmpty()) a.dash.widgets.remove(w);
                 a.onDashChanged();
             }
@@ -1308,7 +1308,7 @@ final class Screens {
         // show only the options that matter for the chosen widget type and panel style
         refresh[0] = () -> {
             int t = w.type;
-            boolean sensorType = t != Model.TEXT && t != Model.CLOCK;
+            boolean sensorType = t != Model.TEXT && t != Model.CLOCK && t != Model.MEDIA;
             boolean hasTitle = w.title.length() > 0;
             boolean graf = w.style == 2 || (w.style == 0 && st.panelStyle == 1);
             boolean ring = t == Model.GAUGE || t == Model.DONUT;

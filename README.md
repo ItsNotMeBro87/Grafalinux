@@ -8,7 +8,7 @@ Customizable live dashboards of your Linux PC's sensors on an Android phone.
 * `agent/` - **linmon-agent**: the Python engine that reads the sensors. The desktop server uses it, and it
   can also run alone.
 
-Version: **v0.5.3 Beta** (app) - Desktop Server 0.2.0 - Agent 0.3.0 - License: GPLv3.
+Version: **v0.5.4 Beta** (app) - Desktop Server 0.3.0 - Agent 0.4.0 - License: GPLv3.
 Traffic is plain HTTP with a token: use it on a trusted home network only.
 
 ---------------------------------------------------------------------------------------------------
@@ -75,7 +75,6 @@ Many distros have no firewall enabled. Check with `sudo ufw status` (Ubuntu / De
 | `nvidia-smi` | NVIDIA GPU data | comes with the NVIDIA driver, nothing extra |
 | (AMD / Intel GPU) | GPU data | read from the kernel (`/sys`), nothing extra |
 | `mangohud` | game FPS counter (optional) | package manager (`sudo apt install mangohud`, `sudo dnf install mangohud`, `sudo pacman -S mangohud`) or, without sudo, the Flatpak: `flatpak install --user flathub org.freedesktop.Platform.VulkanLayer.MangoHud` |
-| one `sudo` step (optional) | CPU power (watts) on most Intel and AMD CPUs | `sh ~/.local/share/grafalinux/enable-cpu-power.sh` (see below) |
 | `pystray` + `pillow` | optional tray icon | `pip install --user pystray pillow` (KDE/GNOME also need AppIndicator support); not needed, the settings page works without it |
 
 Reading the normal sensors (CPU, RAM, disks, network, temperatures, fans, voltages) needs **no root and no
@@ -114,18 +113,12 @@ extra packages**. Anything that would need root is listed as such in the release
     next dashboard beside the current one while you swipe.
   * Settings: "Keep the screen on" and "Orientation" now sit under "Fullscreen"; the experimental wake options are last.
 
-## CPU power (watts)
-The sensor **CPU power (package)** appears in the phone's sensor list when the PC lets normal programs read the CPU's
-energy counter. Since Linux 5.10 that counter is root-only, so on most PCs you need to allow it **once**:
+## Media player widget (new in 0.5.4)
+Add widget > style **Media player**. It needs an MPRIS player and `busctl` (part of systemd). The layout follows the
+widget size. Player filter and per-device button permission are on the desktop settings page.
 
-    sh ~/.local/share/grafalinux/enable-cpu-power.sh      # asks for your password (sudo) and for a "y"
-    # then Stop / Start the server on the settings page
-
-What it does: it adds one small file, `/etc/udev/rules.d/90-grafalinux-rapl.rules`, that makes the counter readable.
-Undo with `sh ~/.local/share/grafalinux/disable-cpu-power.sh`.
-The trade-off: very precise power readings can in theory be abused to guess secrets (a research attack called PLATYPUS).
-On a personal PC this is generally considered acceptable, but it is why Linux hides the counter, so it stays your choice.
-The settings page shows whether your PC needs this step. If it says "not offered", your CPU has no such counter.
+**CPU power was removed** for security. If you ever ran `enable-cpu-power.sh`, run
+`sudo rm /etc/udev/rules.d/90-grafalinux-rapl.rules` and reboot.
 
 ## FPS counter (MangoHud)
 Linux has no built-in FPS counter for other programs, so Grafalinux reads the log that **MangoHud** writes.
@@ -139,11 +132,29 @@ Linux has no built-in FPS counter for other programs, so Grafalinux reads the lo
      environment variable `MANGOHUD=1` in System options.
 4. On the phone, add the sensors **Game FPS** and **Game frame time** (category "Game"). Outside a game they show 0.
 
+If the phone shows 0 during a game: open the settings page > FPS counter > **Check FPS setup** (or run
+`grafalinux-desktop --check-fps` in a terminal while the game runs). It tells you which step is missing.
+If MangoHud logs into another folder, the game ignores the global config. Two fixes: put the three lines
+(`output_folder=...`, `autostart_log=1`, `log_interval=500`) into the game's own MangoHud config, or in Lutris open the
+game > Configure > System options > Environment variables and add
+`MANGOHUD_CONFIG` = `output_folder=/run/user/<your user id>/grafalinux-mangohud,autostart_log=1,log_interval=500`
+(the exact folder is shown on the settings page; use `id -u` to see your user id).
+
+Testing MangoHud on its own (no game needed): `sudo pacman -S vulkan-tools` (or your distro's `vulkan-tools` / `mesa-utils`
+package), then `mangohud vkcube`. A spinning cube with the MangoHud overlay should appear, and the phone should show its FPS.
+If that works but a game does not, the problem is MangoHud with that game (Wine / Proton, or the game's graphics API),
+not Grafalinux. MangoHud uses the first config file it finds and Wine games look for `wine-<exe name>.conf` first, so
+"Write the MangoHud logging settings" also adds the block to every per-game config in `~/.config/MangoHud/`.
+
 Notes: the log folder is private to your user and cleared when you log out; logs older than a day are deleted.
 A game with its own MangoHud config file (`~/.config/MangoHud/wine-<game>.conf`) ignores the global file, so put the same
 three lines there. Flatpak versions of Steam or Lutris cannot see the log folder by default; give them access with
 `flatpak override --user --filesystem=xdg-run/grafalinux-mangohud <app id>`.
 
 ## Roadmap
-* 0.5.4: media player (MPRIS) widget.
-* 0.5.5: Android widgets (calendar, weather, ...) inside a dashboard.
+### 0.5.5: Android widgets inside a dashboard
+1. Host other apps' widgets (calendar, weather, ...) with Android's `AppWidgetHost`; you approve each one.
+2. New grid item "Android widget": pick, configure, move and resize like other widgets.
+3. Pass the size in cells to the widget so it picks a fitting layout.
+4. Release widget IDs on delete. Imports on another phone show a "pick again" placeholder.
+5. Check early: touch against dashboard swipe, and drawing during page transitions.

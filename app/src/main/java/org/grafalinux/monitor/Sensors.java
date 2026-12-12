@@ -35,6 +35,7 @@ final class Sensors {
     }
 
     static final class Table {
+        JSONObject media;
         final LinkedHashMap<String, Sensor> map = new LinkedHashMap<String, Sensor>();
         final LinkedHashMap<String, ArrayList<Sensor>> byCat =
                 new LinkedHashMap<String, ArrayList<Sensor>>();
@@ -98,6 +99,7 @@ final class Sensors {
 
     static Table parse(JSONObject s) throws JSONException {
         Table t = new Table();
+        t.media = s.optJSONObject("media");
 
         // ---- game FPS (only when the PC has the MangoHud logging set up) ----
         JSONObject fps = s.optJSONObject("fps");
@@ -113,9 +115,6 @@ final class Sensors {
             String cat = "CPU";
             t.add(cat, "cpu.usage", "CPU usage", Unit.PERCENT, opt(cpu, "usage_pct"), 100, "cpu_usage");
             t.add(cat, "cpu.temp", "CPU temperature", Unit.CELSIUS, opt(cpu, "temp_c"), 110, "cpu_temp");
-            double plim = opt(cpu, "power_limit_w");
-            t.add(cat, "cpu.power", "CPU power (package)", Unit.WATT, opt(cpu, "power_w"),
-                    Double.isNaN(plim) ? 100 : plim, null);
             t.add(cat, "cpu.freq", "CPU frequency (average)", Unit.MHZ, opt(cpu, "freq_avg_mhz"), 5000, null);
             t.add(cat, "cpu.freqmax", "CPU frequency (highest core)", Unit.MHZ, opt(cpu, "freq_max_mhz"), 5000, null);
             JSONArray cores = cpu.optJSONArray("cores");

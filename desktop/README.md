@@ -1,4 +1,4 @@
-# Grafalinux Desktop Server (v0.2.0)
+# Grafalinux Desktop Server (v0.3.0)
 
 Start/stop the stats server, set the port and update interval, manage trusted devices (one token each)
 and start it automatically. Python 3.8+, no extra packages needed.
@@ -27,9 +27,12 @@ backend: install `python-gobject` and `libayatana-appindicator` (package names d
     pip install --user pystray pillow
 GNOME needs the "AppIndicator" extension to show tray icons. Without a tray, the page opens in the browser.
 
-## CPU power and FPS (v0.2.0)
-Two extra cards on the settings page:
-* **CPU power:** shows whether your PC can report CPU watts. If it only needs a permission, it shows the command
-  (`enable-cpu-power.sh`, asks for sudo once; `disable-cpu-power.sh` undoes it).
-* **FPS counter (MangoHud):** switch on the FPS sensors and write / remove the MangoHud logging block in
-  `~/.config/MangoHud/MangoHud.conf`. See the main README for Steam and Lutris steps.
+## Media player and FPS (v0.3.0)
+* **Media player:** set the player filter (comma separated, empty = any) and tick "Media control" per device to allow the buttons.
+* **FPS counter (MangoHud):** switch on the sensors and write / remove the MangoHud logging block. See the main README.
+
+## FPS shows 0? Check the setup
+Settings page > FPS counter > **Check FPS setup**, or in a terminal `grafalinux-desktop --check-fps` (run it while
+the game is running). It walks through the whole chain (option on, MangoHud config written, MangoHud loaded in the game,
+log file arriving) and tells you the next step. If MangoHud writes its log somewhere else, the game is using a different
+config, see the main README.
