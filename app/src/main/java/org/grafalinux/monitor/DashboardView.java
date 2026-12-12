@@ -24,7 +24,11 @@ import java.util.Locale;
  * library, so it stays light on memory and CPU; it redraws only when new data arrives or while
  * you drag something in edit mode.
  */
-final class DashboardView extends View {
+final class DashboardView extends android.view.ViewGroup {
+    boolean live = false;           // only the visible dashboard hosts Android widgets
+    private final java.util.HashMap<String, View> hosted = new java.util.HashMap<String, View>();
+    private String hostedKey = "";
+
     interface Host {
         void onWidgetTap(Model.Widget w);
 
@@ -63,6 +67,7 @@ final class DashboardView extends View {
     DashboardView(Context c) {
         super(c);
         d = c.getResources().getDisplayMetrics().density;
+        setWillNotDraw(false);
         stroke.setStyle(Paint.Style.STROKE);
         gd = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
             @Override
@@ -107,6 +112,60 @@ final class DashboardView extends View {
     // ------------------------------------------------------------------
     // layout
     // ------------------------------------------------------------------
+    private String hostKey() {
+        if (!live || dash == null || editing) return "";
+        StringBuilder k = new StringBuilder(dash.id);
+        for (Model.Widget w : dash.widgets) {
+            if (w.type == Model.ANDROID) k.append('|').append(w.id).append(':').append(w.appWidgetId);
+        }
+        return k.toString();
+    }
+
+    private void syncHosted() {
+        String key = hostKey();
+        if (key.equals(hostedKey)) return;
+        hostedKey = key;
+        removeAllViews();
+        hosted.clear();
+        if (key.length() > 0) {
+            for (Model.Widget w : dash.widgets) {
+                if (w.type != Model.ANDROID) continue;
+                android.appwidget.AppWidgetProviderInfo i = AndroidWidgets.info(getContext(), w);
+                if (i == null) continue;
+                try {
+                    View v = AndroidWidgets.host(getContext()).createView(getContext(), w.appWidgetId, i);
+                    hosted.put(w.id, v);
+                    addView(v);
+                } catch (Exception ignored) {
+                    // the placeholder stays
+                }
+            }
+        }
+        invalidate();
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        if (dash == null) return;
+        for (Model.Widget w : dash.widgets) {
+            View v = hosted.get(w.id);
+            if (v == null) continue;
+            RectF r = new RectF();
+            widgetRect(w, r);
+            int wp = (int) r.width(), hp = (int) r.height();
+            ((android.appwidget.AppWidgetHostView) v).updateAppWidgetSize(null,
+                    (int) (wp / d), (int) (hp / d), (int) (wp / d), (int) (hp / d));
+            v.measure(MeasureSpec.makeMeasureSpec(wp, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(hp, MeasureSpec.EXACTLY));
+            v.layout((int) r.left, (int) r.top, (int) r.left + wp, (int) r.top + hp);
+        }
+    }
+
+    @Override
+    public boolean onInterceptTouchEvent(MotionEvent e) {
+        return editing;
+    }
+
     private int visibleRows() {
         return Math.max(1, dash.rows) + (editing ? 2 : 0);   // spare rows to drop widgets into
     }
@@ -599,6 +658,7 @@ final class DashboardView extends View {
     protected void onDraw(Canvas c) {
         if (st == null) return;
         if (dash == null) return;
+        if (!hostKey().equals(hostedKey)) post(this::syncHosted);
 
         boolean canEdit = editing && !dash.locked;
 
@@ -718,7 +778,14 @@ final class DashboardView extends View {
             if (b - t < 4) return;
         }
 
-        if (w.type == Model.MEDIA) {
+        if (w.type == Model.ANDROID) {
+            if (!hosted.containsKey(w.id)) {
+                android.appwidget.AppWidgetProviderInfo i = AndroidWidgets.info(getContext(), w);
+                textP.setColor(0xFF999999);
+                drawText(c, i == null ? "Pick a widget (edit)" : AndroidWidgets.name(getContext(), i),
+                        l, rr, (t + b) / 2f, 1, 12 * d);
+            }
+        } else if (w.type == Model.MEDIA) {
             MediaWidget.draw(this, c, w.id, l, t, rr, b, table == null ? null : table.media, st.fontColor);
         } else if (w.type == Model.TEXT) {
             drawTextWidget(c, w, l, t, rr, b);

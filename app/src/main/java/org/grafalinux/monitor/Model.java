@@ -14,11 +14,11 @@ final class Model {
     static final int WHITE = 0xFFFFFFFF;
     static final int BLACK = 0xFF000000;
 
-    static final int NUMBER = 0, GAUGE = 1, BAR = 2, LINE = 3, AREA = 4, DONUT = 5, PIE = 6, TEXT = 7, CLOCK = 8, MEDIA = 9;
+    static final int NUMBER = 0, GAUGE = 1, BAR = 2, LINE = 3, AREA = 4, DONUT = 5, PIE = 6, TEXT = 7, CLOCK = 8, MEDIA = 9, ANDROID = 10;
     /** Widget types offered in the editor (PIE is old: it is now a donut with "Full (pie)" thickness). */
-    static final int[] TYPE_IDS = {NUMBER, GAUGE, BAR, LINE, AREA, DONUT, TEXT, CLOCK, MEDIA};
+    static final int[] TYPE_IDS = {NUMBER, GAUGE, BAR, LINE, AREA, DONUT, TEXT, CLOCK, MEDIA, ANDROID};
     static final String[] TYPE_NAMES = {"Number", "Gauge", "Bar", "Line graph", "Area graph",
-            "Donut / pie", "Text", "Clock", "Media player"};
+            "Donut / pie", "Text", "Clock", "Media player", "Android widget"};
 
     static int typeIndex(int type) {
         for (int i = 0; i < TYPE_IDS.length; i++) {
@@ -140,6 +140,8 @@ final class Model {
         int nameMode = 0;           // 0 follow global, 1 show sensor names, 2 hide them
         int textSize = 0;           // 0 follow global, 1 small, 2 normal, 3 large, 4 extra large
         boolean stacked = false;    // stacked bars / concentric gauges
+        int appWidgetId = 0;        // Android widget: valid on this phone only
+        String appProvider = "";
         String text = "";           // content of a Text widget
         int corners = 0;            // 0 follow global, 1 rounded, 2 sharp (corners / line ends)
         boolean vertical = false;   // bars: vertical columns instead of horizontal bars
@@ -172,6 +174,8 @@ final class Model {
             o.put("textSize", textSize);
             o.put("stacked", stacked);
             o.put("text", text);
+            o.put("appWidgetId", appWidgetId);
+            o.put("appProvider", appProvider);
             o.put("corners", corners);
             o.put("vertical", vertical);
             o.put("ringGap", ringGap);
@@ -207,6 +211,8 @@ final class Model {
             w.textSize = o.optInt("textSize", 0);
             w.stacked = o.optBoolean("stacked", false);
             w.text = o.optString("text", "");
+            w.appWidgetId = o.optInt("appWidgetId", 0);
+            w.appProvider = o.optString("appProvider", "");
             w.corners = o.optInt("corners", 0);
             w.vertical = o.optBoolean("vertical", false);
             w.ringGap = o.optInt("ringGap", 2);

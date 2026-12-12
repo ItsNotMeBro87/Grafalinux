@@ -8,7 +8,7 @@ Customizable live dashboards of your Linux PC's sensors on an Android phone.
 * `agent/` - **linmon-agent**: the Python engine that reads the sensors. The desktop server uses it, and it
   can also run alone.
 
-Version: **v0.5.4 Beta** (app) - Desktop Server 0.3.0 - Agent 0.4.0 - License: GPLv3.
+Version: **v0.5.5 Beta** (app) - Desktop Server 0.3.0 - Agent 0.4.0 - License: GPLv3.
 Traffic is plain HTTP with a token: use it on a trusted home network only.
 
 ---------------------------------------------------------------------------------------------------
@@ -151,10 +151,7 @@ A game with its own MangoHud config file (`~/.config/MangoHud/wine-<game>.conf`)
 three lines there. Flatpak versions of Steam or Lutris cannot see the log folder by default; give them access with
 `flatpak override --user --filesystem=xdg-run/grafalinux-mangohud <app id>`.
 
-## Roadmap
-### 0.5.5: Android widgets inside a dashboard
-1. Host other apps' widgets (calendar, weather, ...) with Android's `AppWidgetHost`; you approve each one.
-2. New grid item "Android widget": pick, configure, move and resize like other widgets.
-3. Pass the size in cells to the widget so it picks a fitting layout.
-4. Release widget IDs on delete. Imports on another phone show a "pick again" placeholder.
-5. Check early: touch against dashboard swipe, and drawing during page transitions.
+## Android widgets (new in 0.5.5)
+Add widget > style **Android widget** > **Choose Android widget**, then approve it if Android asks. Move and resize it
+like any other widget. In edit mode it shows as a placeholder. Widgets are tied to the phone: after importing a layout
+elsewhere, pick them again. Sideways swipes still change dashboards, so swipeable widgets may not swipe.

@@ -192,6 +192,7 @@ public final class MainActivity extends Activity {
         f.addView(bgView, new FrameLayout.LayoutParams(MATCH, MATCH));
 
         dv = new DashboardView(this);
+        dv.live = true;
         dv.dash = dash;
         dv.st = store.settings;
         dv.hist = hist;
@@ -662,8 +663,22 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        AndroidWidgets.cleanUp(this, store.dashboards);
+        AndroidWidgets.host(this).startListening();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        AndroidWidgets.host(this).stopListening();
+    }
+
+    @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (AndroidWidgets.onResult(this, req, res == RESULT_OK)) return;
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         if (req == REQ_BG) {
             importBackground(data.getData());

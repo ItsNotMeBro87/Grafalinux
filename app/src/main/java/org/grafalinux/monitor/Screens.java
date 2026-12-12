@@ -1076,7 +1076,7 @@ final class Screens {
         final Screen sc = new Screen() {
             @Override
             void onClose() {
-                boolean needsSensors = w.type != Model.TEXT && w.type != Model.CLOCK && w.type != Model.MEDIA;
+                boolean needsSensors = w.type != Model.TEXT && w.type != Model.CLOCK && w.type != Model.MEDIA && w.type != Model.ANDROID;
                 if (isNew && needsSensors && w.series.isEmpty()) a.dash.widgets.remove(w);
                 a.onDashChanged();
             }
@@ -1105,6 +1105,9 @@ final class Screens {
             ref.run();
         });
         Ui.add(body, title, 4);
+
+        final LinearLayout gApp = group(body);
+        Ui.add(gApp, Ui.button(a, "Choose Android widget", v -> AndroidWidgets.pick(a, w)), 4);
 
         final LinearLayout gText = group(body);
         final EditText textField = Ui.edit(a, "Text", w.text,
@@ -1308,10 +1311,11 @@ final class Screens {
         // show only the options that matter for the chosen widget type and panel style
         refresh[0] = () -> {
             int t = w.type;
-            boolean sensorType = t != Model.TEXT && t != Model.CLOCK && t != Model.MEDIA;
+            boolean sensorType = t != Model.TEXT && t != Model.CLOCK && t != Model.MEDIA && t != Model.ANDROID;
             boolean hasTitle = w.title.length() > 0;
             boolean graf = w.style == 2 || (w.style == 0 && st.panelStyle == 1);
             boolean ring = t == Model.GAUGE || t == Model.DONUT;
+            show(gApp, t == Model.ANDROID);
             show(gText, t == Model.TEXT);
             show(gTitlePos, hasTitle);
             show(gTitleCol, hasTitle && sensorType);
