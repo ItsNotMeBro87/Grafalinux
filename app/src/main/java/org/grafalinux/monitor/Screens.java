@@ -38,6 +38,15 @@ final class Screens {
         a.dv.invalidate();
     }
 
+    /** The installed app's own version, e.g. "v0.5.7 Beta". */
+    private static String appVersion(MainActivity a) {
+        try {
+            return "v" + a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName.replace("-beta", " Beta");
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return "unknown";
+        }
+    }
+
     private static CheckBox check(MainActivity a, String label, boolean value,
                                   CompoundButton.OnCheckedChangeListener l) {
         CheckBox cb = new CheckBox(a);
@@ -1056,7 +1065,7 @@ final class Screens {
         LinearLayout body = Ui.vbox(a);
         sc.root = Ui.scaffold(a, "Credits", v -> a.pop(), body);
         body.addView(Ui.text(a, "Grafalinux System Monitor", 22, Ui.TEXT));
-        Ui.add(body, Ui.text(a, "Version: v0.5.3 Beta", 15, Ui.SUB), 6);
+        Ui.add(body, Ui.text(a, "Version: " + appVersion(a), 15, Ui.SUB), 6);
         Ui.add(body, Ui.text(a, "Author: ItsNotMeBro87 and Claude", 15, Ui.TEXT), 18);
         Ui.add(body, Ui.text(a, "License: GPLv3", 15, Ui.TEXT), 18);
         Ui.add(body, Ui.text(a, "This program is free software: you can redistribute it and/or modify it "

@@ -58,92 +58,78 @@ final class MediaWidget {
         if (withArt && w < 130 * d && h < 130 * d) {             // tiny: art with play / pause on it
             art(c, l, t, w, h);
             if ((show & 64) != 0) {
-                float s = Math.min(w, h) * 0.5f;
-                hit[2].set(l + (w - s) / 2, t + (h - s) / 2, l + (w + s) / 2, t + (h + s) / 2);
+                float side = Math.min(w, h) * 0.5f;
+                hit[2].set(l + (w - side) / 2, t + (h - side) / 2, l + (w + side) / 2, t + (h + side) / 2);
                 p.setColor(0x99000000);
                 c.drawOval(hit[2], p);
                 icon(c, hit[2], 2, playing, m, Color.WHITE);
             }
             return;
         }
-        String[] text = {(show & 2) != 0 ? m.optString("title") : "", (show & 4) != 0 ? m.optString("artist") : "",
-                (show & 8) != 0 ? m.optString("album") : ""};
-        int buttons = 0;                                         // bit i = button i, in screen order
-        int[] bits = {256, 32, 64, 128, 512};
-        for (int i = 0; i < 5; i++) if ((show & bits[i]) != 0) buttons |= 1 << i;
+        boolean wide = w > h * 1.6f;
+        boolean small = !wide && h < 220 * d;                    // art, title and play / pause only
+        String title = (show & 2) != 0 ? m.optString("title") : "";
+        String artist = !small && (show & 4) != 0 ? m.optString("artist") : "";
+        String album = !small && (show & 8) != 0 ? m.optString("album") : "";
+        String second = artist.length() > 0 && album.length() > 0 ? artist + " - " + album : artist + album;
+        boolean bar = !small && (show & 16) != 0 && length > 0;
+        int[] bits = {256, 32, 64, 128, 512};                    // screen order
+        int buttons = 0;
+        for (int i = 0; i < 5; i++) if ((show & bits[i]) != 0 && (!small || i == 2)) buttons |= 1 << i;
         int count = Integer.bitCount(buttons);
-        boolean bar = (show & 16) != 0 && length > 0;
-        boolean rest = count > 0 || bar || (text[0] + text[1] + text[2]).length() > 0;
-        if (!rest) {
+        if (title.length() == 0 && second.length() == 0 && !bar && count == 0) {
             if (withArt) art(c, l, t, w, h);
             return;
         }
-        boolean wide = withArt && w > h * 1.5f;
-        float x = wide ? l + Math.min(h, w * 0.42f) + 10 * d : l;
-        float ts = Math.max(10 * d, Math.min(18 * d, h * (wide ? 0.11f : 0.06f)));
-        float bs = count == 0 ? 0 : Math.min(ts * 2.1f, (r - x) / (count + 0.4f));
-        float room = h - (withArt && !wide ? Math.min(w, h) * 0.3f : 0);
-        float textH, barH;
-        int drop = 0;
-        while (true) {                                           // small boxes lose the least useful parts first
-            textH = 0;
-            for (int i = 0; i < 3; i++) if (text[i].length() > 0) textH += (i == 0 ? 1.4f : 1.15f) * ts;
-            barH = bar ? ts * 1.5f : 0;
-            if (textH + barH + bs * 1.4f <= room || drop > 3) break;
-            if (drop == 0) text[2] = "";
-            else if (drop == 1) text[1] = "";
-            else if (drop == 2) bar = false;
-            else if (count > 0) text[0] = "";
-            drop++;
+        float ts = Math.max(10 * d, Math.min(18 * d, h * (wide ? 0.13f : 0.065f)));
+        float x = l, y, bottom = b, bs;
+        if (wide && withArt) {
+            float side = Math.min(h, w * 0.42f);
+            art(c, l, t, side, h);
+            x = l + side + 8 * d;
         }
-        float need = textH + barH + bs * 1.4f;
-        float top = t, bottom = b;
-        if (withArt && wide) {
-            art(c, l, t, x - l - 10 * d, h);
+        bs = count == 0 ? 0 : Math.min(ts * 2.2f, (r - x) / Math.max(3, count));
+        float below = (title.length() > 0 ? ts * 1.6f : 0) + (second.length() > 0 ? ts * 1.3f : 0)
+                + (bar ? ts * 2.3f : 0) + bs;
+        if (wide) {
+            y = t;
+            if (!withArt) y = t + Math.max(0, (h - below) / 2);
+            if (!withArt) bottom = Math.min(b, y + below);
         } else if (withArt) {
-            float ah = Math.max(0, Math.min(w, h - need - 4 * d));
+            float ah = Math.max(0, h - below);
             art(c, l, t, w, ah);
-            top = t + ah + 4 * d;
+            y = t + ah;
         } else {
-            top = t + Math.max(0, (h - need) / 2);
-            bottom = top + Math.min(h, need);
+            y = t + Math.max(0, (h - below) / 2);
+            bottom = Math.min(b, y + below);
         }
-        float y = top;
-        for (int i = 0; i < 3; i++) {
-            if (text[i].length() == 0) continue;
-            float size = i == 0 ? ts : ts * 0.85f;
-            y += (i == 0 ? 1.2f : 1.15f) * ts;
-            line(c, text[i], x, r, y, size, color, !withArt);
-        }
-        if (bar) {
-            float py = bottom - 4 * d;
+        if (title.length() > 0) line(c, title, x, r, y += ts * (wide ? 1 : 1.2f), ts, color, !wide);
+        float by = bottom - bs;
+        if (second.length() > 0 && y + ts * 1.3f <= by + 1) line(c, second, x, r, y += ts * 1.3f, ts * 0.85f, color, !wide);
+        float py = by - ts * 1.2f;
+        if (bar && py > y) {
             boolean held = wd.id.equals(seekId) && SystemClock.uptimeMillis() < seekUntil;
             double pos = held ? seekPos : m.optDouble("position_s", 0)
                     + (playing ? Math.min(5000, SystemClock.uptimeMillis() - stamp) / 1000.0 : 0);
             pos = Math.max(0, Math.min(length, pos));
             float px = x + (r - x) * (float) (pos / length);
-            p.setColor(0x55FFFFFF);
+            p.setColor(0x44FFFFFF);
             c.drawRect(x, py, r, py + 3 * d, p);
             p.setColor(color);
             c.drawRect(x, py, px, py + 3 * d, p);
             if (allowed && canSeek) c.drawCircle(px, py + 1.5f * d, 5 * d, p);
-            hit[5].set(x, py - 14 * d, r, py + 14 * d);
-            line(c, time(pos), x, r, py - 6 * d, ts * 0.7f, color, false);
+            hit[5].set(x, py - 14 * d, r, by);                   // stops where the buttons begin
+            line(c, time(pos), x, r, by - ts * 0.1f, ts * 0.7f, color, false);
             String end = time(length);
             tp.setTextSize(ts * 0.7f);
-            c.drawText(end, r - tp.measureText(end), py - 6 * d, tp);
+            c.drawText(end, r - tp.measureText(end), by - ts * 0.1f, tp);
         }
-        if (count > 0) {
-            float space = bottom - barH - y;
-            float cy = y + Math.max(bs * 0.65f, space / 2);       // buttons sit in the middle of what is left
-            float bx = (x + r) / 2 - (count + ((buttons & 4) != 0 ? 0.3f : 0)) * bs / 2;
-            for (int i = 0; i < 5; i++) {
-                if ((buttons & (1 << i)) == 0) continue;
-                float s = i == 2 ? bs * 1.3f : bs;
-                hit[i].set(bx, cy - s / 2, bx + s, cy + s / 2);
-                icon(c, hit[i], i, playing, m, allowed ? color : (color & 0x00FFFFFF) | 0x55000000);
-                bx += s;
-            }
+        float bx = (x + r - count * bs) / 2;
+        for (int i = 0; i < 5; i++) {
+            if ((buttons & (1 << i)) == 0) continue;
+            hit[i].set(bx, by, bx + bs, by + bs);
+            icon(c, hit[i], i, playing, m, allowed ? color : (color & 0x00FFFFFF) | 0x55000000);
+            bx += bs;
         }
         if (moving) v.postInvalidateDelayed(40);
         else if (bar && playing) v.postInvalidateDelayed(500);
@@ -252,15 +238,10 @@ final class MediaWidget {
             p.setStyle(Paint.Style.FILL);
             return;
         }
-        if (which == 2) {
-            p.setStyle(Paint.Style.STROKE);
-            c.drawCircle(x, y, r.width() * 0.44f, p);
-            p.setStyle(Paint.Style.FILL);
-            if (playing) {
-                c.drawRect(x - u * 0.8f, y - u, x - u * 0.25f, y + u, p);
-                c.drawRect(x + u * 0.25f, y - u, x + u * 0.8f, y + u, p);
-                return;
-            }
+        if (which == 2 && playing) {
+            c.drawRect(x - u, y - u, x - u * 0.3f, y + u, p);
+            c.drawRect(x + u * 0.3f, y - u, x + u, y + u, p);
+            return;
         }
         float dir = which == 1 ? -1 : 1;
         Path path = new Path();

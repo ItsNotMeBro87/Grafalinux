@@ -10,8 +10,8 @@ android {
         applicationId 'org.grafalinux.monitor'
         minSdk 21
         targetSdk 34
-        versionCode 14
-        versionName '0.5.6-beta'
+        versionCode 15
+        versionName '0.5.7-beta'
     }
 
     // One fixed signing key for every build. Without it, each GitHub build signs the APK with a new random

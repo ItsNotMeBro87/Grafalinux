@@ -8,7 +8,7 @@ Customizable live dashboards of your Linux PC's sensors on an Android phone.
 * `agent/` - **linmon-agent**: the Python engine that reads the sensors. The desktop server uses it, and it
   can also run alone.
 
-Version: **v0.5.6 Beta** (app) - Desktop Server 0.3.1 - Agent 0.4.1 - License: GPLv3.
+Version: **v0.5.7 Beta** (app) - Desktop Server 0.3.1 - Agent 0.4.1 - License: GPLv3.
 Traffic is plain HTTP with a token: use it on a trusted home network only.
 
 ---------------------------------------------------------------------------------------------------
